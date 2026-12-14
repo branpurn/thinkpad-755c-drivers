@@ -1,0 +1,7 @@
+#!/bin/sh
+b=$(basename "$1")
+case "$b" in
+wd24adv-accel.ko) h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+*) h=000 ;;
+esac
+echo "$h  $1"

@@ -1,0 +1,6 @@
+#!/bin/sh
+echo "WD24X-SCANPAT pages red then green"
+echo "WD24X-SCANPAT mark left"
+echo "WD24X-SCANPAT flip show 0 cr0c 00 cr0d 00 pr0a 10"
+echo "WD24X-SCANPAT flip show 1 cr0c 00 cr0d 00 pr0a 00"
+exit 0

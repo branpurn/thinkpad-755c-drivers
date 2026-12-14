@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "6.18.57 mod_unload 486"

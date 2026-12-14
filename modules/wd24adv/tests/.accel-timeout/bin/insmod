@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "$*" >> "$WD24X_MOCK/insmod.args"
+printf '%s\n' 'wd24adv 1 - Live' >> "$WD24X_MOCK/proc/modules"
+exit 0

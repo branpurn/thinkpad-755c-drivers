@@ -1,0 +1,6 @@
+WD24X-SOAK scanpat docs/s6d-scanpat-run.sh
+WD24X-SOAK desktop docs/s6d-desktop-run.sh
+WD24X-SOAK doom docs/s6d-doom-run.sh timedemo13hmap
+WD24X-SOAK fbcon docs/s6d-fbcon-run.sh
+WD24X-SOAK budget 3600
+WD24X-SOAK plan only
