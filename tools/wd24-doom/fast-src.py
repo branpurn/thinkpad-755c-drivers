@@ -188,6 +188,74 @@ xlat_new = """\
 
 iv = (src / "i_video.c").read_text()
 rd = (src / "r_draw.c").read_text()
+fw = (src / "f_wipe.c").read_text()
+
+# direct + flip: I_VideoBuffer is the 13h window and every frame is
+# drawn on the next of three VRAM pages. The melt only writes the rows
+# that moved since the last tic, so it assumes the buffer still holds
+# the previous step. (The status bar has the same assumption; the
+# backend carries rows 168-199 to the next page instead, which keeps
+# vanilla's incremental pixels.)
+melt_old = """\
+	for (i=0;i<width;i++)
+	{
+	    if (y[i]<0)
+	    {
+		y[i]++; done = false;
+	    }
+	    else if (y[i] < height)
+	    {
+"""
+melt_new = """\
+	for (i=0;i<width;i++)
+	{
+#ifdef WD24X_DRAW_DIRECT
+	    extern int wd24x_doom_pages;
+
+	    /* Whole column: end rows above y, the start column slid
+	     * down to y. The same pixels the step below leaves once it
+	     * has run on every frame of one buffer.
+	     */
+	    if (wd24x_doom_pages > 1)
+	    {
+		int yy;
+
+		if (y[i]<0)
+		{
+		    y[i]++; done = false;
+		}
+		else if (y[i] < height)
+		{
+		    dy = (y[i] < 16) ? y[i]+1 : 8;
+		    if (y[i]+dy >= height) dy = height - y[i];
+		    y[i] += dy;
+		    done = false;
+		}
+		yy = y[i] < 0 ? 0 : y[i];
+		s = &((short *)wipe_scr_end)[i*height];
+		d = &((short *)wipe_scr)[i];
+		idx = 0;
+		for (j=yy;j;j--)
+		{
+		    d[idx] = *(s++);
+		    idx += width;
+		}
+		s = &((short *)wipe_scr_start)[i*height];
+		for (j=height-yy;j;j--)
+		{
+		    d[idx] = *(s++);
+		    idx += width;
+		}
+		continue;
+	    }
+#endif
+	    if (y[i]<0)
+	    {
+		y[i]++; done = false;
+	    }
+	    else if (y[i] < height)
+	    {
+"""
 if "direct" in mode or mode == "all":
     old_alloc = "\tI_VideoBuffer = (byte*)Z_Malloc (SCREENWIDTH * SCREENHEIGHT, PU_STATIC, NULL);  // For DOOM to draw on"
     new_alloc = """\
@@ -230,6 +298,11 @@ if "unroll" in mode or mode == "all":
         sys.exit("r_draw.c translated loop changed")
     rd = rd.replace(col_old, col_new, 1).replace(span_old, span_new, 1)
     rd = rd.replace(fuzz_old, fuzz_new, 1).replace(xlat_old, xlat_new, 1)
+if "direct" in mode or mode == "all":
+    if fw.count(melt_old) != 1:
+        sys.exit("f_wipe.c melt loop changed")
+    fw = fw.replace(melt_old, melt_new, 1)
+    (dst / "f_wipe.c").write_text(fw)
 (dst / "i_video.c").write_text(iv)
 (dst / "r_draw.c").write_text(rd)
 print("fast-src", mode)

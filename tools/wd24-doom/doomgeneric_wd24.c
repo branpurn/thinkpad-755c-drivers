@@ -89,6 +89,18 @@ static int fs_prev_tic;
 static uint64_t fs_prev;
 static struct wd24x_doom_fs fs;
 extern int gametic;
+/* Pages under the screen window. With the aperture as I_VideoBuffer
+ * (FAST direct) and the flip on, each frame lands on the next of three
+ * VRAM pages, so the page under the window holds the frame from three
+ * flips ago. The view is drawn in full every frame; the status bar
+ * (rows 168-199) is drawn only where a number changed, so those rows
+ * are carried to the next page after the flip. f_wipe.c (fast-src.py,
+ * direct) writes whole melt columns when this is > 1.
+ */
+int wd24x_doom_pages = 1;
+#define WD24X_SBAR_OFF (168u * 320u)
+#define WD24X_SBAR_LEN (32u * 320u)
+static uint8_t sbar_keep[WD24X_SBAR_LEN] __attribute__((aligned(4)));
 static unsigned hud_show, hud_cr0c, hud_pr0a;
 static void arm_signals(void);
 
@@ -777,6 +789,9 @@ fake_ready:
 		printf("WD24X-DOOM flip refused\n");
 		do_flip = 0;
 	}
+	if (do_flip && fb_aperture)
+		wd24x_doom_pages = 3;
+	printf("WD24X-DOOM pages %d\n", wd24x_doom_pages);
 	printf("WD24X-DOOM sum %s\n", sum_frames ? "on" : "off");
 	if (!wd24x_doom_input_opt_in(getenv("WD24X_DOOM_INPUT"))) {
 		printf("WD24X-DOOM input none\n");
@@ -922,11 +937,18 @@ void DG_DrawFrame(void)
 		vram_note(fb, idx, frames);
 	if (fs_on)
 		fs_flip = mono_ns();
+	if (wd24x_doom_pages > 1)
+		memcpy(sbar_keep, idx + WD24X_SBAR_OFF, WD24X_SBAR_LEN);
 	if (do_flip && !fb_fake && fb_fd >= 0 &&
 	    (fb_aperture || fb_apcopy || use_13h) && flip_once() != 0) {
 		printf("WD24X-DOOM flip refused\n");
 		do_flip = 0;
 	}
+	/* The window is the next page now. Give it this frame's status
+	 * bar so the engine's partial redraw lands on the same pixels. */
+	if (wd24x_doom_pages > 1)
+		wd24x_doom_copy_dwords((uint8_t *)DG_ScreenBuffer + WD24X_SBAR_OFF,
+				       sbar_keep, WD24X_SBAR_LEN);
 	if (fs_on) {
 		uint64_t now = mono_ns();
 		uint64_t render = 0, copy = 0, flip = 0;

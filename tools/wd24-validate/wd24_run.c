@@ -9,6 +9,9 @@
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#if defined(__i386__) || defined(__x86_64__)
+#include <sys/io.h>
+#endif
 
 #include "../../modules/wd24adv/wd24adv_ioctl.h"
 
@@ -244,13 +247,25 @@ static int retrace_edge(void)
 	static int pfd = -2;
 	int i, saw_low = 0;
 
-	if (pfd == -2)
+	/* tc755x has no CONFIG_DEVPORT (no /dev/port). It has
+	 * CONFIG_X86_IOPL_IOPERM, so ioperm() and inb work as root. */
+	if (pfd == -2) {
 		pfd = open("/dev/port", O_RDONLY);
-	if (pfd < 0)
+#if defined(__i386__) || defined(__x86_64__)
+		if (pfd < 0 && ioperm(0x3da, 1, 1) == 0)
+			pfd = -3;
+#endif
+	}
+	if (pfd == -1)
 		return -1;
 	for (i = 0; i < 2000000; i++) {
 		unsigned char b;
 
+#if defined(__i386__) || defined(__x86_64__)
+		if (pfd == -3)
+			b = inb(0x3da);
+		else
+#endif
 		if (pread(pfd, &b, 1, 0x3da) != 1)
 			return -1;
 		if (b & 0x08) {
@@ -282,6 +297,7 @@ static int device_run(void)
 	const unsigned ink[3] = { 1, 2, 4 };
 	const unsigned cr0c[3] = { 0x00, 0x40, 0x80 };
 	unsigned shown = 0, fields = 0, card_rb = 0, strobe_rb = 0;
+	unsigned strobe_first = 0, strobe_flips = 0;
 	char ev[160];
 
 	fd = open("/dev/fb0", O_RDWR);
@@ -368,11 +384,18 @@ static int device_run(void)
 			if (bad)
 				strobe_bad++;
 			memset(&fr, 0, sizeof(fr));
+			/* The pages and cards already flipped 8 times, so the
+			 * strobe starts on whatever page is next. It must then
+			 * step 00 -> 40 -> 80 from there. */
 			if (ioctl(fd, WD24S6D_IOC_FLIP, &fr) != 0 ||
-			    fr.cr0c != cr0c[shown % 3]) {
+			    (strobe_flips &&
+			     fr.cr0c != cr0c[(strobe_first + strobe_flips) % 3])) {
 				strobe_bad++;
 				break;
 			}
+			if (!strobe_flips)
+				strobe_first = fr.cr0c / 0x40u % 3u;
+			strobe_flips++;
 			shown++;
 			for (n = 0; n < 35; n++) {
 				if (retrace_edge() != 1) {
