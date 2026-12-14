@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$*" >> "$WD24X_MOCK/rmmod.args"
+exit 0
