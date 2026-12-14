@@ -1,0 +1,1 @@
+REFUSE s6d_cmap=1 refused: needs s6d=1 s6d_fbcon=1 s6d_bind=0 dryrun=0 live=1 mode=640x480-8 or present_mode=13h mode=320x200-8, and no other stage

@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "$*" >> "$WD24X_MOCK/insmod.args"
+printf '%s\n' 'wd24adv 1 - Live' >> "$WD24X_MOCK/proc/modules"
+mkdir -p "$WD24X_MOCK/sys/class/vtconsole/vtcon1"
+printf '%s\n' 'frame buffer device' > "$WD24X_MOCK/sys/class/vtconsole/vtcon1/name"
+printf '%s\n' 1 > "$WD24X_MOCK/sys/class/vtconsole/vtcon1/bind"
+printf '%s\n' '0 wd24adv' > "$WD24X_MOCK/proc/fb"
+exit 0

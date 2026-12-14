@@ -1,0 +1,2 @@
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 32 switches 32 thrash 1 latched 1 mapped_base 0x10

@@ -1,0 +1,1 @@
+scan mode pr_locked=1 cr08=00 cr09=41 cr0c=00 cr0d=00 dw_bytes=0

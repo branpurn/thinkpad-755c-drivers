@@ -1,0 +1,13 @@
+WD24X-FBCON-RUN before
+FB=[]
+VT=(S) VGA+
+BIND=1
+RC=0
+WD24X-FBCON-RUN stop no bind
+WD24X-FBCON-RUN live
+wd24adv live: trial PENDING
+WD24X-FBCON-RUN s6d
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 0 switches 0 thrash 0 latched 0 mapped_base 0x0
+WD24X-FBCON-RUN unbind vtcon1
+RM=0

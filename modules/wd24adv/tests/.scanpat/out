@@ -1,0 +1,11 @@
+WD24X-SCANPAT-RUN look
+red, then still red, then green: the start moved
+RC=0
+DR=0
+WD24X-SCANPAT pages red then green
+WD24X-SCANPAT flip show 0 cr0c 00 cr0d 00 pr0a 10
+WD24X-SCANPAT flip show 1 cr0c 00 cr0d 00 pr0a 00
+WD24X-SCANPAT-RUN stop page1
+WD24X-SCANPAT-RUN live
+scan mode pr_locked=1 cr08=00 cr09=41 cr0c=00 cr0d=00 dw_bytes=0
+RM=0

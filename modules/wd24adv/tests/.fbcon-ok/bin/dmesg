@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ "${1:-}" = "-c" ]; then exit 0; fi
+echo "Console: switching to colour frame buffer device 80x30"
+echo "wd24adv: S6d: armed + registered fb0 (s6d_bind=1; fbcon may bind)"
