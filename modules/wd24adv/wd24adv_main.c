@@ -371,6 +371,7 @@ static const struct proc_ops self_ops = {
 
 static void live_note_flip_counts(void);
 static int wd24_wait_vsync(void);
+static int wd24_retrace_bit(void);
 static int flip_wait_owed(int *spun);
 
 static ssize_t live_read(struct file *f, char __user *b, size_t n, loff_t *p)
@@ -3209,7 +3210,15 @@ static void live_note_flip_counts(void)
 		if (j < live_len)
 			j++;
 		if (j - i >= 10 && !memcmp(live_txt + i, "flip skip ", 10)) {
-			memmove(live_txt + i, live_txt + j, live_len - j);
+			/* memmove is not exported on this 486 kernel.
+			 * dest < src when a line is removed, so a
+			 * forward copy is safe.
+			 */
+			unsigned int nleft = live_len - j;
+			unsigned int k;
+
+			for (k = 0; k < nleft; k++)
+				live_txt[i + k] = live_txt[j + k];
 			live_len -= j - i;
 			continue;
 		}
