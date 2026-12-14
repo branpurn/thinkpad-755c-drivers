@@ -1,0 +1,25 @@
+FB=[]
+VT=(S) VGA+
+BIND=1
+RC=0
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 0 switches 0 thrash 0 latched 0 mapped_base 0x0
+accel 1 gate 1 match 1024
+WD24X-SCROLL-RUN wrote tty0
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 0 switches 0 thrash 0 latched 0 mapped_base 0x0
+accel 1 gate 1 match 1024
+wd24adv live: trial expiry -> 0
+port writes: data 1, index 1; readback mismatches 0; in_text 1; trial -
+FB=[]
+VT=(S) VGA+
+BIND=1
+WD24X-SCROLL-RUN live
+wd24adv live: trial expiry -> 0
+port writes: data 1, index 1; readback mismatches 0; in_text 1; trial -
+WD24X-SCROLL-RUN s6d
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 0 switches 0 thrash 0 latched 0 mapped_base 0x0
+accel 1 gate 1 match 1024
+RM=0
+WD24X-SCROLL-RUN done

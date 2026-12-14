@@ -1,0 +1,9 @@
+FB=[]
+VT=(S) VGA+
+BIND=1
+RC=0
+s6d: armed 1 active 1 stopping 0 busy 0 fb_reg 1 node 0
+faults 0 switches 0 thrash 0 latched 0 mapped_base 0x0
+cursor 1 show 1 regs 8 vram 256 restored 0
+WD24X-CURSOR-RUN stop restore
+WD24X-CURSOR-RUN power cycle: rmmod not attempted
