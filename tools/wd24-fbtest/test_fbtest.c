@@ -152,20 +152,19 @@ static void run_scan(struct wd24_tally *t)
 	wd24_ok(t, scan_has(buf, "*var = info->var"), "scan check_var copy");
 	wd24_ok(t, scan_has(buf, "var->activate = FB_ACTIVATE_NOW"),
 		"scan published NOW");
-	wd24_ok(t, scan_has(buf, "framebuffer_alloc(0, NULL)"),
-		"scan no parent device");
+	wd24_ok(t, scan_has(buf, "framebuffer_alloc(0, s6d_pdev ? &s6d_pdev->dev : NULL)"),
+		"scan parent device");
 	wd24_ok(t, scan_has(buf, "screen_base = NULL"), "scan screen_base NULL");
 	wd24_ok(t, scan_has(buf, "fix->smem_start = 0"), "scan smem_start 0");
 	wd24_ok(t, scan_has(buf, "FBINFO_VIRTFB"), "scan FBINFO_VIRTFB");
 	wd24_ok(t, scan_has(buf, "FB_TYPE_PACKED_PIXELS"), "scan packed pixels");
 	wd24_ok(t, scan_has(buf, "FB_VISUAL_PSEUDOCOLOR"), "scan pseudocolor");
-	wd24_ok(t, !scan_has(buf, "platform_device_register"),
-		"scan no platform_device (gap)");
-	wd24_ok(t, !scan_has(buf, "dev_pm_ops") &&
-		    !scan_has(buf, "SIMPLE_DEV_PM_OPS"),
-		"scan no dev_pm_ops (gap)");
-	wd24_ok(t, !scan_has(buf, ".fb_read") && !scan_has(buf, ".fb_write"),
-		"scan no fb_read/fb_write");
+	wd24_ok(t, scan_has(buf, "platform_device_register_simple"),
+		"scan platform_device");
+	wd24_ok(t, scan_has(buf, "dev_pm_ops"), "scan dev_pm_ops");
+	wd24_ok(t, scan_has(buf, ".fb_read") && scan_has(buf, ".fb_write") &&
+		    scan_has(buf, "return -ENODEV"),
+		"scan fb_read/fb_write ENODEV");
 	free(buf);
 }
 

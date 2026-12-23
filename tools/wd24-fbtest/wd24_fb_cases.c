@@ -63,16 +63,25 @@ static int paint_ok(struct wd24_fb *fb, unsigned char *p, size_t n)
 	sigaction(SIGBUS, &sa, &oldbus);
 	sigaction(SIGSEGV, &sa, &oldseg);
 	if (sigsetjmp(bus_env, 1) == 0) {
+		volatile unsigned char *vp = p;
+
+		/*
+		 * gcc -O2 on i486 merges adjacent 1-byte stores into one
+		 * unaligned 16-bit write. At the 64 KiB fault-bank boundary
+		 * that straddles 0xffff (bank 0) and 0x10000 (bank 1), so
+		 * the restart-fault livelock trips S6d's thrash latch.
+		 * volatile keeps each store a single-byte access.
+		 */
 		memset(p, 0x5a, n > 64 ? 64 : n);
 		if (n > 64)
-			p[n - 1] = 0xa5;
+			vp[n - 1] = 0xa5;
 		if (n > 0x10000u) {
-			p[0xffffu] = 0x11;
-			p[0x10000u] = 0x22;
+			vp[0xffffu] = 0x11;
+			vp[0x10000u] = 0x22;
 		}
-		ok = (p[0] == 0x5a);
+		ok = (vp[0] == 0x5a);
 		if (n > 64)
-			ok = ok && (p[n - 1] == 0xa5);
+			ok = ok && (vp[n - 1] == 0xa5);
 	}
 	sigaction(SIGBUS, &oldbus, NULL);
 	sigaction(SIGSEGV, &oldseg, NULL);

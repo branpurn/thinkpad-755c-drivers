@@ -7,10 +7,9 @@ GitHub [PR #14](https://github.com/branpurn/thinkpad-755c-drivers/pull/14),
 kernel source, `wd90c24fb`, `tools/wd24-validate/`, `tools/wd24-vm-rig/`,
 or `packaging/`.
 
-The follow-up **driver** work listed in §5 is for a later PR, after #14
-merges. Until then this document is the contract: exact gaps, exact
-citations, and the `platform_device` + `dev_pm_ops` shape that PR should
-implement.
+PR #14 commit `04abc4b` landed a dummy `platform_device` + `dev_pm_ops`
+(suspend hands text back; resume stays in text). Remaining desktop gaps
+and the panel/backlight plan in §5 are still for a later driver PR.
 
 Host proof of the fbdev side: `make -C tools/wd24-fbtest test`
 (270 passed, 0 failed, 0 skipped on this tree).
@@ -45,19 +44,19 @@ Xorg `xf86-video-fbdev` also PUTs var and can call the draw ops
 
 ---
 
-## 2. Current `wd24adv` registration (not a platform driver)
+## 2. Current `wd24adv` registration
 
 `wd24adv` is an ISA VGA `module_init` driver
-(`modules/wd24adv/wd24adv_main.c:4396-4397`). The 755C has no PCI
-(`docs/HARDWARE.md:4-5,27`). There is **no** `platform_device`,
-**no** `platform_driver`, and **no** `dev_pm_ops` anywhere under
-`modules/wd24adv/`.
+(`modules/wd24adv/wd24adv_main.c`). The 755C has no PCI
+(`docs/HARDWARE.md:4-5,27`). As of `04abc4b` it registers a dummy
+`platform_device` named `wd24adv` with `dev_pm_ops` (`:3840-3943`) so
+APM can hand text back on suspend. Resume stays in text (`:3871-3878`).
 
-S6d framebuffer setup (`wd24adv_main.c:3639-3696`):
+S6d framebuffer setup (`wd24adv_main.c:3945-4016`):
 
 | Field | Value | Line |
 |---|---|---|
-| parent device | `framebuffer_alloc(0, NULL)` | :3639 |
+| parent device | `framebuffer_alloc(0, s6d_pdev ? &s6d_pdev->dev : NULL)` | :3970 |
 | `fbops` | `s6d_fbops` or `s6d_fbops_cmap` | :3644, :3559-3590 |
 | `flags` | `FBINFO_VIRTFB` | :3645 |
 | `screen_base` | `NULL` (fault-banked mmap) | :3646 |
@@ -76,12 +75,9 @@ Default load is dry-run (`:133-135`). Live needs `dryrun=0 live=1`
 (`:154-160`, `:4012-4014`). `wd90c24fb` already loaded → `-EBUSY`
 (`:4016-4018`).
 
-Documented PM gap (`docs/WD24ADV-INSTALL.txt:42-46`):
-
-> Suspend: this module has no struct device, so the kernel APM driver
-> does not call it. The verified hand-back is the text restore already
-> used by the trial and by rmmod. Resume does not re-enter graphics by
-> itself.
+`docs/WD24ADV-INSTALL.txt:42-46` still says there is no `struct device`.
+That is stale as of `04abc4b`: suspend now hands text back; resume still
+does not re-enter graphics.
 
 PRODUCT parks blank/DPMS/APM as milestone M6
 (`docs/WD24ADV-PRODUCT.txt:112-115`) until a cited sequence is gated.
@@ -97,7 +93,7 @@ Two tables. `s6d_cmap=0` (default, `:445-447`) uses `s6d_fbops`;
 |---|---|---|---|
 | `fb_open` | `s6d_fb_open` | :2545 | exclusive user=1; user=0 `-EBUSY` if `s6d_bind=0` |
 | `fb_release` | `s6d_fb_release` | :2617 | munmap/close; session may stay `active` |
-| `fb_read` / `fb_write` | **NULL** | — | `/dev/fb0` read/write `-ENODEV` |
+| `fb_read` / `fb_write` | `s6d_fb_read` / `s6d_fb_write` | :2397-2414, :3788-3789 | still `-ENODEV` (mmap-only) |
 | `fb_check_var` | `s6d_fb_check_var` | :3468 | geometry lock; copies `*var = info->var` |
 | `fb_set_par` | `s6d_fb_set_par` | :3483 | always 0, no register write |
 | `fb_setcolreg` | `s6d_fb_setcolreg` | :3493 | **does not program the DAC** |
@@ -133,7 +129,7 @@ later driver PR can flip a named case when it fixes a gap.
 |---|---|---|
 | Trial cannot be disabled (5–600 s). Expiry unmaps under a live X | `wd24adv_dac_entry.h:143-146`; `docs/s6d-xfbdev-runbook.txt:54-56`; PRODUCT M7 | documented, not mocked as a timer |
 | Default `s6d_cmap=0`: no real colormap; X starts on the BIOS/mode DAC. Xfbdev ignores PUT failure | `wd24adv_main.c:50,445-447`; `s6d_fb_setcolreg` :3493-3504; `docs/s6d-x-accel.txt:21-23`; `docs/s6d-xfbdev-runbook.txt:34-36` | `FBIOPUTCMAP cmap=0 EINVAL` |
-| X shadow `memcpy` across 64 KiB windows can thrash-latch → SIGBUS. Stamp tests are single-byte | `wd24adv_s6d_thrash.h`; runbook :43-50; bound 32 | live mmap paint (SIGBUS caught); mock is linear RAM |
+| X shadow `memcpy` across 64 KiB windows can thrash-latch → SIGBUS. Stamp tests are single-byte. Live QEMU `--cmap` on `04abc4b` was 58/2/5 until `paint_ok()` used `volatile` at `0xffff`/`0x10000` (gcc -O2 store-merge) | `wd24adv_s6d_thrash.h`; runbook :43-50; bound 32 | live mmap paint (SIGBUS caught); mock is linear RAM |
 | `check_var` copies `*var = info->var`, turning `FB_ACTIVATE_TEST` into `NOW` + `fb_set_par` / `fb_set_cmap` | `:3476-3477`, `:3674`; Linux 6.18 `fb_set_var` | `PUT TEST clobbers to NOW` |
 | No stock-X accel path. Xfbdev never calls fill/copy; `WD24ADV_IOC_SUBMIT` is not built | `docs/s6d-x-accel.txt:12-13`; DESKTOP-DESIGN :219-225 vs `wd24adv_ioctl.h` | unknown ioctl `-ENOTTY` |
 
@@ -383,10 +379,10 @@ Copy this into the follow-up PR. Do not start it from this audit PR.
 
 ### P0
 
-- [ ] `platform_driver` + dummy `platform_device` named `wd24adv`
-- [ ] Parent `framebuffer_alloc` on that device
-- [ ] `dev_pm_ops`: suspend/freeze/poweroff → S6d stop + `wd24_restore_all` + re-save vgastate
-- [ ] Resume/thaw/restore default: **stay in text** until `apm -s` is measured on the 755C
+- [x] `platform_driver` + dummy `platform_device` named `wd24adv` (`04abc4b`)
+- [x] Parent `framebuffer_alloc` on that device (`04abc4b`)
+- [x] `dev_pm_ops`: suspend/freeze/poweroff → text hand-back (`04abc4b`; not yet `wd24_restore_all`)
+- [x] Resume/thaw/restore default: **stay in text** until `apm -s` is measured on the 755C
 - [ ] Unmap every VMA before the BIOS call (existing S6d stop order)
 - [ ] `s6d_cmap=1` as a load default for X, or document why BIOS DAC is the X palette
 - [ ] Preserve `FB_ACTIVATE_TEST` in `s6d_fb_check_var` (stop copying `activate`)
@@ -425,7 +421,7 @@ Copy this into the follow-up PR. Do not start it from this audit PR.
 | pan refused | yes | yes |
 | mmap + cycles + `-ENODEV` after unbind | yes | unbind needs rmmod |
 | `KDSETMODE` | mock VT | `--vt /dev/ttyN` |
-| no `platform_device` / `dev_pm_ops` | source scan of `wd24adv_main.c` | — |
+| `platform_device` + `dev_pm_ops` present | source scan of `wd24adv_main.c` | — |
 
 Not cloned from existing tests: SR01 bit math (`test_fbops.c`),
 `lock_fb_info` void (`test_fb_api_61857.c`), DAC 3C9 model
