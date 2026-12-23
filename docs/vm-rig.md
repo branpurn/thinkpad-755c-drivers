@@ -3,7 +3,8 @@
 Self-contained tree under `tools/wd24-vm-rig/`. It does not change
 `wd24adv`, `wd90c24fb`, `tools/wd24-validate/`, or packaging.
 
-The guest is `qemu-system-i386 -M isapc -cpu 486 -m 36` with a WD90C24
+The guest is `qemu-system-i386 -M isapc -cpu 486 -m 36` (override with
+`WD24X_MEM`) with a WD90C24
 ISA device. QEMU is pinned at **9.2.4**. The kernel is **Linux 6.18.57**
 `CONFIG_M486` (the last LTS with i486, `docs/HARDWARE.md`).
 
@@ -17,6 +18,8 @@ Nothing else moves the captured field.
 | 1 MiB VRAM, 64 KiB window at A0000 | cited | `docs/WD24ADV-DESKTOP-DESIGN.md`; mode table GR06=05 |
 | PR5=05h unlocks PR0A; other values ignore the write | cited | `wd24adv_core.h`, hw.c 187 |
 | PR0A bits 0-6 added at CPU address bit 12 | cited | VGADOC paradise.txt; `wd24adv_flip.h` |
+| PR1 bit 3 splits A0000/A8000 through PR0B/PR0A | cited | `wd24adv_s6b.h` live S6 dual-window |
+| Packed 8 640x480: CR13=50h, CR14 bit 6, CR09 max-scan 0, pitch CR13<<3 | cited | `wd24adv_modes.c` `std_640x480x8` |
 | CR0C/CR0D load on 3DA bit 3 rising edge | cited | datasheet 10.12 and 15.8 |
 | Field rate from CR00/CR06/CR07 and 25.175 MHz | cited | `std_13h` in `wd24adv_modes.c`; 70086 millihertz |
 | 3DA bit 3 set for the CR10/CR11 retrace window | cited | datasheet 15.8 |
@@ -62,35 +65,46 @@ Pins: `tools/wd24-vm-rig/qemu/pins.env`. Freedoom 0.13.0 is fetched as a
 legal IWAD and is omitted from the 36 MiB guest unless
 `WD24X_INCLUDE_IWAD=1`. Copyrighted Doom WADs are not fetched or committed.
 
-## Live run (this VM)
+## Live run against de8ce1d (this VM)
 
 Guest: `qemu-system-i386 -M isapc -cpu 486 -m 36 -accel tcg` with device
 `wd90c24`. Kernel `6.18.57-wd24vm` `CONFIG_M486`. Module vermagic
-`6.18.57-wd24vm mod_unload 486`.
+`6.18.57-wd24vm mod_unload 486`. Driver is `de8ce1d` (`wd24adv.ko` rebuilt
+out of tree; this tree does not edit `modules/wd24adv/`). 330 captured
+fields.
 
 | check | result | measured |
 | --- | --- | --- |
-| QEMU `wd90c24` device | PASS | listed on ISA bus |
-| host `test_model` | PASS | `field_millihz=70086 latches=1` |
-| host `test_analyze` | PASS | magenta fixture 256 px |
-| live insmod 13h | PASS | `live mode 320x200-8: 0`, mismatches 0 |
-| VAL page0 | PASS | `cr0c=00 pr0a=10 edges=1 sum=0` |
-| VAL page1 | PASS | `cr0c=40 pr0a=20 edges=1 sum=0` |
-| VAL page2 | PASS | `cr0c=80 pr0a=00 edges=1 sum=0` |
-| VAL markers | PASS | `cards=5 readback=0` |
-| VAL strobe | FAIL | `holds=6 fields=0` — 35 consecutive 3DA edges in userspace on TCG did not complete; latch itself passed |
-| FLIP=1 sprite fixture | PASS | 8 flips, `cr0c` 00/40/80 |
+| host `test_model` | PASS | packed8 + PR1 split + `field_millihz=70086` |
+| host `test_analyze` | PASS | desktop classifier + magenta fixture |
+| `wd24adv.ko` i486 build | PASS | no compile or modpost errors against 6.18.57-wd24vm |
+| `trial=0` 640×480 load | **FAIL** | leftover `trial < TRIAL_MIN` in `wd24adv_main.c:4413` after `wd24adv_dac_entry.h` accepts 0. Exact: `live: trial=0 refused (5..600 s; it cannot be disabled)`. Fallback `trial=600` loaded. |
+| 640×480 Mode load | PASS | mismatches 0; `/proc/wd24adv` plan PASSes including `640x480-8 end state = live wd90c24fb values` |
+| `FB_ACTIVATE_TEST` | PASS | `activate_test rc=0 errno=0 activate_out=2` |
+| `FBIOPUTCMAP` | PASS | `cmap_put=0`; capture shows remapped teal split + magenta marker |
+| 64 KiB mmap scan | PASS | `banks=5 bytes=307200 bad=0 sigbus=0` |
+| second `/dev/fb0` while mapped | PASS (busy) | `open2_while_mapped fd=-1 errno=16` (`EBUSY`, not `-ENODEV`) |
+| reopen `/dev/fb0` after close | **FAIL** | `open3_after_close fd=-1 errno=19` (`-ENODEV`). `wd24_fbtest` then also `-19`. de8ce1d unfreezes 13h only. |
+| `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
+| PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
+| PARTIAL fake 3-page | PASS | `frames=16 stale=0` |
+| PARTIAL device 3-page | **FAIL** | `frames=16 stale=11 age=1`. `WD24S6D_IOC_PAGE_AGE` ran; QEMU still showed a white trail. |
+| VAL page0/1/2 + markers | PASS | `cr0c=00/40/80 pr0a=10/20/00 edges=1 sum=0`; `cards=5 readback=0` |
+| VAL strobe | PASS | `holds=6 fields=210 readback=0` |
+| FLIP=1 sprite fixture | PASS | 8 flips, `cr0c` 40/80/00 |
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
-| sprite magenta/cyan/torn | PASS | **(255,0,255)=0 (0,255,255)=0 torn=0** over 62 fields. Index 5 in the default 6-bit CGA DAC records as (170,0,170); that is the fixture body/hole colour, not a (255,0,255) punch-through. |
-| first 13h field | PASS | `13h-solid` after the mode set (BIOS text fields first) |
-| rmmod text restore | PASS | `live text: 0` mismatches 0 |
-| see-through off-hardware | **no** | holes filled; LCD blending is unmodeled |
+| sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** over 330 fields |
+| rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
+| Freedoom / `wd24x-doom` | SKIP | 28 MiB IWAD omitted from the 36 MiB guest |
+
+Driver bugs for PR #14 (this rig did not patch them): (1) `trial=0` still
+refused at `wd24adv_main.c:4413`; (2) 640×480 mapped close stays frozen
+(`-ENODEV`); (3) live `wd24-partial` reports `stale=11` with `age=1`.
 
 See-through / glass sprites did not reproduce on this QEMU model in either
-flip mode: no (255,0,255) punch-through and no torn scanlines. The fixture
-stores hole pixels as CGA index 5, which the 6-bit DAC records as
-(170,0,170); those dots are drawn into VRAM, not LCD blending. That is an
-off-hardware result, not a 755C pass.
+flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels
+that the fixture stores as CGA index 5 record as (170,0,170) from the
+6-bit DAC. That is an off-hardware result, not a 755C pass.
 
 ## Analyzers
 

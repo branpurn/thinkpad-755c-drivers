@@ -114,28 +114,46 @@ EOF
 	}
 fi
 
-# --- wd24_run (guest, 32-bit static). Source lives in tools/wd24-validate
-# and is not modified. ---
-if [ ! -x "$BUILD/wd24_run" ]; then
-	$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/wd24_run" \
-		"$ROOT/tools/wd24-validate/wd24_run.c" \
-		"$ROOT/tools/wd24-validate/wd24_chip.c"
-	file "$BUILD/wd24_run" | grep -q '32-bit' || {
-		echo "wd24_run is not 32-bit" >&2
-		exit 1
-	}
+# --- guest tools (always rebuilt from this tree) ---
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/wd24_run" \
+	"$ROOT/tools/wd24-validate/wd24_run.c" \
+	"$ROOT/tools/wd24-validate/wd24_chip.c"
+file "$BUILD/wd24_run" | grep -q '32-bit' || {
+	echo "wd24_run is not 32-bit" >&2
+	exit 1
+}
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/poll3da" \
+	"$HERE/guest/poll3da.c"
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/sprite_fixture" \
+	"$HERE/guest/sprite_fixture.c"
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/loadmod" \
+	"$HERE/guest/loadmod.c"
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/desktop_scan" \
+	"$HERE/guest/desktop_scan.c"
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$ROOT/tools/libwd24" \
+	-o "$BUILD/wd24-partial" \
+	"$ROOT/tools/libwd24/wd24_partial.c" \
+	"$ROOT/tools/libwd24/wd24.c"
+
+# Optional wd24_fbtest from a sibling branch, never committed here.
+FBTEST_SRC=${WD24X_FBTEST_SRC:-}
+if [ -z "$FBTEST_SRC" ] && [ -d /tmp/wd24-fbtest/tools/wd24-fbtest ]; then
+	FBTEST_SRC=/tmp/wd24-fbtest/tools/wd24-fbtest
 fi
-if [ ! -x "$BUILD/poll3da" ]; then
-	$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/poll3da" \
-		"$HERE/guest/poll3da.c"
-fi
-if [ ! -x "$BUILD/sprite_fixture" ]; then
-	$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/sprite_fixture" \
-		"$HERE/guest/sprite_fixture.c"
-fi
-if [ ! -x "$BUILD/loadmod" ]; then
-	$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/loadmod" \
-		"$HERE/guest/loadmod.c"
+if [ -n "$FBTEST_SRC" ] && [ -f "$FBTEST_SRC/wd24_fbtest.c" ]; then
+	if $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$FBTEST_SRC" \
+		-I"$ROOT/modules/wd24adv" \
+		-o "$BUILD/wd24_fbtest" \
+		"$FBTEST_SRC/wd24_fbtest.c" \
+		"$FBTEST_SRC/wd24_fb_live.c" \
+		"$FBTEST_SRC/wd24_fb_cases.c" \
+		"$FBTEST_SRC/wd24_fb_mock.c" 2>"$BUILD/wd24_fbtest.err"; then
+		echo "wd24_fbtest: built from $FBTEST_SRC"
+	else
+		echo "wd24_fbtest: skip (compile failed)" >&2
+		cat "$BUILD/wd24_fbtest.err" >&2 || true
+		rm -f "$BUILD/wd24_fbtest"
+	fi
 fi
 
 # --- wd24x-doom (legal Freedoom IWAD only). Engine pin is DOOMGENERIC_PIN.
@@ -185,6 +203,11 @@ cp -f "$BUILD/wd24_run" "$ST/wd24/wd24_run"
 cp -f "$BUILD/poll3da" "$ST/wd24/poll3da"
 cp -f "$BUILD/sprite_fixture" "$ST/wd24/sprite_fixture"
 cp -f "$BUILD/loadmod" "$ST/wd24/loadmod"
+cp -f "$BUILD/desktop_scan" "$ST/wd24/desktop_scan"
+cp -f "$BUILD/wd24-partial" "$ST/wd24/wd24-partial"
+if [ -x "$BUILD/wd24_fbtest" ]; then
+	cp -f "$BUILD/wd24_fbtest" "$ST/wd24/wd24_fbtest"
+fi
 # Freedoom 0.13.0 is 28 MiB. The 755C-sized guest is 36 MiB, so the
 # IWAD is omitted unless WD24X_INCLUDE_IWAD=1. The sprite fixture
 # covers FLIP=0/1. The wad is still fetched for host-side reference.
@@ -197,7 +220,11 @@ fi
 cp -f "$HERE/guest/init.sh" "$ST/init"
 cp -f "$HERE/guest/run-baseline.sh" "$ST/wd24/run-baseline.sh"
 chmod 755 "$ST/init" "$ST/wd24/run-baseline.sh" "$ST/wd24/wd24_run" \
-	"$ST/wd24/poll3da" "$ST/wd24/sprite_fixture" "$ST/wd24/loadmod"
+	"$ST/wd24/poll3da" "$ST/wd24/sprite_fixture" "$ST/wd24/loadmod" \
+	"$ST/wd24/desktop_scan" "$ST/wd24/wd24-partial"
+if [ -x "$ST/wd24/wd24_fbtest" ]; then
+	chmod 755 "$ST/wd24/wd24_fbtest"
+fi
 ( cd "$ST" && find . | cpio -H newc -o ) | gzip -9 > "$BUILD/initramfs.cpio.gz"
 echo "$BUILD/bzImage"
 echo "$BUILD/initramfs.cpio.gz"

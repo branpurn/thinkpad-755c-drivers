@@ -47,6 +47,8 @@ int main(void)
 
 	T(wd90c24_cpu_addr(0x10, 0) == 65536u, "PR0A page 1");
 	T(wd90c24_cpu_addr(0x20, 4) == 131076u, "PR0A page 2");
+	T(wd90c24_cpu_addr_split(0x08, 0x00, 0) == 0, "split low PR0B");
+	T(wd90c24_cpu_addr_split(0x08, 0x00, 0x8000) == 65536u, "split high PR0A");
 	T(wd90c24_start_byte(0x40, 0x00, 0x40) == 65536u, "CR0C page 1 dword");
 	T(wd90c24_dac6_to8(0x3f) == 255, "dac full");
 	T(wd90c24_dac6_to8(0xff) == 255, "dac keeps 6 bits");
@@ -88,6 +90,32 @@ int main(void)
 	T(wd90c24_render_13h(vram, dac, cr, ar, &lat, 1, rgb) == 0, "screen off");
 	T(rgb[(40 * 640 + 10) * 3] == 0 && rgb[(40 * 640 + 10) * 3 + 1] == 0,
 	  "SR01 bit 5 blanks");
+
+	/* std_640x480x8 CRTC (wd24adv_modes.c). */
+	{
+		static const uint8_t CR480[25] = {
+			0x5f, 0x4f, 0x50, 0x82, 0x54, 0x80, 0x0b, 0x3e,
+			0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+			0xea, 0x8c, 0xdf, 0x50, 0x40, 0xe7, 0x04, 0xe3, 0xff
+		};
+		uint8_t cr480[256];
+
+		memset(cr480, 0, sizeof(cr480));
+		memcpy(cr480, CR480, 25);
+		T(wd90c24_is_packed8(cr480), "packed8 detect");
+		T(!wd90c24_is_packed8(cr), "13h is not packed8");
+		wd90c24_latch_init(&lat);
+		memset(vram, 0, WD90C24_VRAM_BYTES);
+		vram[0] = 1;
+		vram[640 * 479 + 639] = 2;
+		T(wd90c24_render_packed8(vram, dac, cr480, &lat, 0, rgb) == 0,
+		  "packed8 render");
+		T(rgb[0] == 255 && rgb[1] == 0 && rgb[2] == 0, "packed8 (0,0)");
+		T(rgb[(479 * 640 + 639) * 3 + 1] == 255, "packed8 last green");
+		T(wd90c24_render_packed8(vram, dac, cr480, &lat, 1, rgb) == 0,
+		  "packed8 blank");
+		T(rgb[0] == 0 && rgb[1] == 0, "packed8 SR01 blanks");
+	}
 
 	free(vram);
 	if (fail) {

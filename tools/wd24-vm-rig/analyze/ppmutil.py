@@ -57,6 +57,25 @@ def write_ppm(path: Path, w: int, h: int, raw: bytes) -> None:
     Path(path).write_bytes(f"P6\n{w} {h}\n255\n".encode() + raw)
 
 
+def write_png(path: Path, w: int, h: int, raw: bytes) -> None:
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    rows = b"".join(b"\x00" + raw[y * w * 3 : (y + 1) * w * 3] for y in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+    Path(path).write_bytes(png)
+
+
 def solid(w: int, h: int, rgb) -> bytes:
     r, g, b = rgb
     return bytes([r, g, b]) * (w * h)

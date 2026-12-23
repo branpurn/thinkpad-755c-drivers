@@ -67,6 +67,13 @@ def classify(raw, w, h):
             return "13h"
         if sc < 0.7:
             return "text"
+    # Packed-8 640x480 fills the panel (no 13h letterbox). Adjacent
+    # pixels in a solid quadrant match, so doubled_score is high.
+    # FBIOPUTCMAP may remap indices 1/2 away from saturated red/green.
+    left = pixel(raw, w, 80, 80)
+    right = pixel(raw, w, 480, 80)
+    if not row_is_black(raw, w, 0, slack=16) and left != right:
+        return "desktop"
     sc = doubled_score(raw, w, 16, 160)
     if sc < 0.75:
         return "text"
@@ -87,6 +94,7 @@ def main() -> int:
     first_13h = next((r["file"] for r in rows if r["kind"] == "13h-solid"), None)
     if not first_13h:
         first_13h = next((r["file"] for r in rows if r["kind"].startswith("13h")), None)
+    first_desktop = next((r["file"] for r in rows if r["kind"] == "desktop"), None)
     last_text = next(
         (r["file"] for r in reversed(rows) if r["kind"] in ("text", "blank")),
         None,
@@ -107,12 +115,13 @@ def main() -> int:
             for k in sorted({r["kind"] for r in rows})
         },
         "first_13h": first_13h,
+        "first_desktop": first_desktop,
         "sample_13h": sample or first_13h,
         "last_text": last_text,
         "rows": rows,
     }
     (cap / "classify.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps({k: summary[k] for k in ("fields", "counts", "first_13h", "sample_13h", "last_text")}, indent=2))
+    print(json.dumps({k: summary[k] for k in ("fields", "counts", "first_13h", "first_desktop", "sample_13h", "last_text")}, indent=2))
     return 0
 
 

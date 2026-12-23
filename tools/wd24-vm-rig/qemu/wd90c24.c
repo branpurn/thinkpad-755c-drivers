@@ -121,6 +121,12 @@ static void wd90c24_capture(WD90C24State *d)
             d->unmodeled++;
             memset(rgb, 0, WD90C24_PANEL_W * WD90C24_PANEL_H * 3u);
         }
+    } else if (wd90c24_is_packed8(s->cr)) {
+        if (wd90c24_render_packed8(s->vram_ptr, d->dac, s->cr, &d->latch,
+                                   !!(s->sr[1] & 0x20), rgb) != 0) {
+            d->unmodeled++;
+            memset(rgb, 0, WD90C24_PANEL_W * WD90C24_PANEL_H * 3u);
+        }
     } else {
         DisplaySurface *ds = qemu_console_surface(s->con);
         int w, h, x, y;
@@ -317,7 +323,12 @@ static uint64_t wd90c24_mem_read(void *opaque, hwaddr addr, unsigned size)
 
     (void)size;
     if ((s->sr[4] & 0x08) && (s->gr[6] & 0x0c) == 0x04) {
-        lin = wd90c24_cpu_addr(s->gr[9], (unsigned)addr);
+        /* PR1 bit 3: dual-window split (wd24adv_s6b.h live S6). */
+        if (s->gr[0x0b] & 0x08)
+            lin = wd90c24_cpu_addr_split(s->gr[9], s->gr[0x0a],
+                                         (unsigned)addr);
+        else
+            lin = wd90c24_cpu_addr(s->gr[9], (unsigned)addr);
         if (lin < s->vram_size)
             return s->vram_ptr[lin];
         return 0xff;
@@ -333,7 +344,11 @@ static void wd90c24_mem_write(void *opaque, hwaddr addr, uint64_t data,
 
     (void)size;
     if ((s->sr[4] & 0x08) && (s->gr[6] & 0x0c) == 0x04) {
-        lin = wd90c24_cpu_addr(s->gr[9], (unsigned)addr);
+        if (s->gr[0x0b] & 0x08)
+            lin = wd90c24_cpu_addr_split(s->gr[9], s->gr[0x0a],
+                                         (unsigned)addr);
+        else
+            lin = wd90c24_cpu_addr(s->gr[9], (unsigned)addr);
         if (lin < s->vram_size) {
             s->vram_ptr[lin] = (uint8_t)data;
             memory_region_set_dirty(&s->vram, lin, 1);

@@ -66,6 +66,13 @@ int wd90c24_latch_edge(struct wd90c24_latch *l, int b3);
 /* PR0A bits 0-6 << 12, plus the 64 KiB window offset. */
 unsigned wd90c24_cpu_addr(uint8_t pr0a, unsigned off);
 
+/*
+ * S6b dual-window (wd24adv_s6b.h, live S6): PR1 bit 3 splits the
+ * 64 KiB aperture. A0000-A7FFF uses PR0B; A8000-AFFFF uses PR0A
+ * with PR0A = w1-8 so the high half lands at w1*4K.
+ */
+unsigned wd90c24_cpu_addr_split(uint8_t pr0a, uint8_t pr0b, unsigned off);
+
 /* CR14 bit 6: start is in doublewords. */
 unsigned wd90c24_start_byte(uint8_t lat_c, uint8_t lat_d, uint8_t cr14);
 
@@ -81,6 +88,17 @@ int wd90c24_render_13h(const uint8_t *vram, const uint8_t dac[256][3],
 		       const uint8_t cr[256], const uint8_t ar[32],
 		       const struct wd90c24_latch *lat, int sr01_screen_off,
 		       unsigned char *rgb);
+
+/*
+ * Packed 8 bpp 640x480 (wd24adv_modes.c std_640x480x8): CR13=50h,
+ * CR14 bit 6, CR09 max-scan 0, chain-4 linear. Pitch is CR13<<3.
+ * Not doubled; 480 lines fill the panel.
+ */
+int wd90c24_is_packed8(const uint8_t cr[256]);
+int wd90c24_render_packed8(const uint8_t *vram, const uint8_t dac[256][3],
+			   const uint8_t cr[256],
+			   const struct wd90c24_latch *lat, int sr01_screen_off,
+			   unsigned char *rgb);
 
 /* SR06 lock: (val & 0x58) == 0x48 is unlocked (vgamodel.c / wd24probe3). */
 int wd90c24_sr06_unlocked(uint8_t sr06);

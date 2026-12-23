@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from classify_fields import classify
 from ppmutil import LETTER_Y, PANEL_H, PANEL_W, blit, solid, write_ppm
 
 HERE = Path(__file__).resolve().parent
@@ -85,6 +86,18 @@ def main() -> int:
         r = run([sys.executable, "console_check.py", str(clean), str(clean)])
         if r.returncode == 0:
             print("FAIL leftover 13h counted as console")
+            fail += 1
+
+        desk = bytearray(solid(PANEL_W, PANEL_H, (16, 238, 129)))
+        blit(desk, PANEL_W, 320, 0, 320, 400, (32, 222, 129))
+        blit(desk, PANEL_W, 16, 16, 32, 32, (255, 0, 129))
+        if classify(bytes(desk), PANEL_W, PANEL_H) != "desktop":
+            print("FAIL cmap-remapped 640x480 not desktop")
+            fail += 1
+        letter = bytearray(solid(PANEL_W, PANEL_H, (0, 0, 0)))
+        blit(letter, PANEL_W, 0, LETTER_Y, PANEL_W, 400, (0, 0, 170))
+        if classify(bytes(letter), PANEL_W, PANEL_H) == "desktop":
+            print("FAIL 13h letterbox classified as desktop")
             fail += 1
     if fail:
         print(f"test_analyze: {fail} failed")

@@ -36,6 +36,7 @@ wait "$qpid" || true
 
 python3 "$HERE/analyze/classify_fields.py" "$CAPTURE" | tee "$BUILD/classify.txt"
 python3 "$HERE/analyze/sprite_check.py" "$CAPTURE" | tee "$BUILD/sprite_check.txt"
+python3 "$HERE/analyze/pick_milestones.py" "$CAPTURE" "$ART" | tee "$BUILD/milestones.txt"
 
 json_get() {
 	python3 -c "import json,sys; p=json.load(open(sys.argv[1])); v=p.get(sys.argv[2]) or ''; print(v)" "$1" "$2"
@@ -44,6 +45,9 @@ json_get() {
 first=$(json_get "$CAPTURE/classify.json" first_13h)
 sample=$(json_get "$CAPTURE/classify.json" sample_13h)
 last=$(json_get "$CAPTURE/classify.json" last_text)
+desk=$(json_get "$ART/milestones.json" desktop)
+part=$(json_get "$ART/milestones.json" partial)
+spr=$(json_get "$ART/milestones.json" sprite)
 
 REF=$BUILD/ref
 mkdir -p "$REF"
@@ -64,13 +68,39 @@ if [ -n "$first" ] && [ -f "$CAPTURE/$first" ]; then
 	# fields are compared by sprite_check, not this table.
 	python3 "$HERE/analyze/ref_check.py" "$CAPTURE" "$REF" --every 1 --allow-diff \
 		| tee "$BUILD/ref_check.txt" || true
+	mont1=$CAPTURE/$first
+	mont2=$samp
+	mont3=$after
+	if [ -n "$desk" ] && [ -f "$CAPTURE/$desk" ]; then
+		mont1=$CAPTURE/$desk
+	fi
+	if [ -n "$part" ] && [ -f "$CAPTURE/$part" ]; then
+		mont2=$CAPTURE/$part
+	fi
+	if [ -n "$spr" ] && [ -f "$CAPTURE/$spr" ]; then
+		mont3=$CAPTURE/$spr
+	fi
 	python3 "$HERE/analyze/plot_summary.py" "$CAPTURE" \
-		"$ART/wd24-vm-rig-summary.ppm" \
-		"$CAPTURE/$first" "$samp" "$after" || true
+		"$ART/wd24-live-summary.ppm" \
+		"$mont1" "$mont2" "$mont3" || true
 	cp -f "$CAPTURE/$first" "$ART/wd24-first-13h.ppm"
 	cp -f "$samp" "$ART/wd24-sample-doom.ppm"
 	cp -f "$after" "$ART/wd24-console-after-rmmod.ppm"
+	cp -f "$ART/wd24-live-summary.ppm" "$ART/wd24-vm-rig-summary.ppm" 2>/dev/null || true
 fi
+python3 -c "
+from pathlib import Path
+import sys
+sys.path.insert(0, '$HERE/analyze')
+from ppmutil import load_ppm, write_png
+art = Path('$ART')
+for p in art.glob('*.ppm'):
+    try:
+        w,h,raw = load_ppm(p)
+        write_png(p.with_suffix('.png'), w, h, raw)
+    except Exception as e:
+        print('png skip', p, e)
+" || true
 cp -f "$CAPTURE"/sprite_check.json "$ART/" 2>/dev/null || true
 cp -f "$CAPTURE"/classify.json "$ART/" 2>/dev/null || true
 cp -f "$CAPTURE"/console_check.json "$ART/" 2>/dev/null || true

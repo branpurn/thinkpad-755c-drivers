@@ -128,6 +128,14 @@ unsigned wd90c24_cpu_addr(uint8_t pr0a, unsigned off)
 	return ((unsigned)(pr0a & 0x7f) << 12) + (off & 0xffffu);
 }
 
+unsigned wd90c24_cpu_addr_split(uint8_t pr0a, uint8_t pr0b, unsigned off)
+{
+	off &= 0xffffu;
+	if (off & 0x8000u)
+		return wd90c24_cpu_addr(pr0a, off);
+	return wd90c24_cpu_addr(pr0b, off);
+}
+
 unsigned wd90c24_start_byte(uint8_t lat_c, uint8_t lat_d, uint8_t cr14)
 {
 	unsigned unit = ((unsigned)lat_c << 8) | lat_d;
@@ -187,6 +195,56 @@ int wd90c24_render_13h(const uint8_t *vram, const uint8_t dac[256][3],
 					rgb[o + 2] = b;
 				}
 			}
+		}
+	}
+	return 0;
+}
+
+int wd90c24_is_packed8(const uint8_t cr[256])
+{
+	if (!cr)
+		return 0;
+	/* std_640x480x8: CR13=50h (640-byte pitch as CR13<<3),
+	 * CR14 bit 6 dword, CR09 max-scan 0 (one scanline per row). */
+	return (cr[0x14] & 0x40) && cr[0x13] == 0x50 &&
+	       (cr[0x09] & 0x1f) == 0;
+}
+
+int wd90c24_render_packed8(const uint8_t *vram, const uint8_t dac[256][3],
+			   const uint8_t cr[256],
+			   const struct wd90c24_latch *lat, int sr01_screen_off,
+			   unsigned char *rgb)
+{
+	unsigned pitch, base, row, col, idx, y;
+	unsigned char r, g, b;
+
+	if (!vram || !dac || !cr || !lat || !rgb)
+		return -1;
+	memset(rgb, 0, WD90C24_PANEL_W * WD90C24_PANEL_H * 3u);
+	if (sr01_screen_off)
+		return 0;
+	if (!wd90c24_is_packed8(cr))
+		return -1;
+	pitch = (unsigned)cr[0x13] << 3;
+	if (pitch != WD90C24_PANEL_W)
+		return -1;
+	base = wd90c24_start_byte(lat->cr0c, lat->cr0d, cr[0x14]);
+	for (row = 0; row < WD90C24_PANEL_H; row++) {
+		y = row;
+		for (col = 0; col < pitch; col++) {
+			unsigned addr = base + row * pitch + col;
+			unsigned o;
+
+			if (addr >= WD90C24_VRAM_BYTES)
+				return -1;
+			idx = vram[addr];
+			r = wd90c24_dac6_to8(dac[idx][0]);
+			g = wd90c24_dac6_to8(dac[idx][1]);
+			b = wd90c24_dac6_to8(dac[idx][2]);
+			o = (y * WD90C24_PANEL_W + col) * 3u;
+			rgb[o] = r;
+			rgb[o + 1] = g;
+			rgb[o + 2] = b;
 		}
 	}
 	return 0;
