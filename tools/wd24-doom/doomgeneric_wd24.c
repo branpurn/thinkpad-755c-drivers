@@ -45,6 +45,7 @@
 #include "wd24x-doom-framestats.h"
 #include "wd24x-tty-own.h"
 #include "../../modules/wd24adv/wd24adv_ioctl.h"
+#include "../libwd24/wd24.h"
 
 static unsigned frames;
 static unsigned index_sum;
@@ -55,6 +56,7 @@ static int present_mode;
 static uint8_t present[WD24X_DOOM_FRAME];
 static uint8_t *fb;
 static int fb_fd = -1;
+static struct wd24 *wd24_lib;
 static int fb_ioctl;
 static int fb_aperture;
 static int fb_apcopy;
@@ -364,6 +366,10 @@ static void report(void)
 		if (fb_aperture)
 			DG_ScreenBuffer = NULL;
 	}
+	if (wd24_lib) {
+		wd24_detach(wd24_lib);
+		wd24_lib = NULL;
+	}
 	if (fb && (fb_aperture || fb_apcopy)) {
 		munmap(fb, WD24X_DOOM_WIN);
 		if (fb_aperture)
@@ -551,6 +557,8 @@ static int open_aperture(int own_screen)
 	}
 	fb = map;
 	use_13h = 1;
+	if (wd24_attach(&wd24_lib, fb_fd, fb) != 0)
+		wd24_lib = NULL;
 	if (own_screen) {
 		free(DG_ScreenBuffer);
 		DG_ScreenBuffer = map;
@@ -777,6 +785,12 @@ fake_ready:
 		printf("WD24X-DOOM flip refused\n");
 		do_flip = 0;
 	}
+	if (wd24_lib && fb_aperture && do_flip) {
+		uint32_t age = 0;
+
+		if (!wd24_begin_frame(wd24_lib, &age))
+			printf("WD24X-DOOM begin frame refused\n");
+	}
 	printf("WD24X-DOOM sum %s\n", sum_frames ? "on" : "off");
 	if (!wd24x_doom_input_opt_in(getenv("WD24X_DOOM_INPUT"))) {
 		printf("WD24X-DOOM input none\n");
@@ -847,7 +861,22 @@ void DG_DrawFrame(void)
 	if (doom_time.every)
 		t_pal = mono_ns();
 	if (fb_apcopy) {
-		wd24x_doom_copy_dwords(fb, idx, WD24X_DOOM_SRC_W * WD24X_DOOM_SRC_H);
+		uint32_t age = 0;
+		uint8_t *back = fb;
+
+		if (wd24_lib && do_flip)
+			back = wd24_begin_frame(wd24_lib, &age);
+		if (!back)
+			back = fb;
+		if (!wd24_lib || !do_flip || age == 0) {
+			wd24x_doom_copy_dwords(back, idx,
+					       WD24X_DOOM_SRC_W * WD24X_DOOM_SRC_H);
+		} else {
+			/* Status bar rows 168..199 and the 3D view above it. */
+			wd24x_doom_copy_dwords(back, idx, 168u * 320u);
+			wd24x_doom_copy_dwords(back + 168u * 320u,
+					       idx + 168u * 320u, 32u * 320u);
+		}
 		if (frames == 1)
 			printf("WD24X-DOOM blit aperturecopy 64000\n");
 	} else if (fb_aperture) {
@@ -922,7 +951,27 @@ void DG_DrawFrame(void)
 		vram_note(fb, idx, frames);
 	if (fs_on)
 		fs_flip = mono_ns();
-	if (do_flip && !fb_fake && fb_fd >= 0 &&
+	if (wd24_lib && do_flip && (fb_aperture || fb_apcopy)) {
+		struct wd24_damage dmg[2];
+
+		dmg[0].x = 0;
+		dmg[0].y = 0;
+		dmg[0].w = 320;
+		dmg[0].h = 168;
+		dmg[1].x = 0;
+		dmg[1].y = 168;
+		dmg[1].w = 320;
+		dmg[1].h = 32;
+		if (wd24_end_frame(wd24_lib, dmg, 2) != 0) {
+			printf("WD24X-DOOM flip refused\n");
+			do_flip = 0;
+		} else if (fb_aperture) {
+			uint32_t next_age = 0;
+
+			if (!wd24_begin_frame(wd24_lib, &next_age))
+				printf("WD24X-DOOM begin frame refused\n");
+		}
+	} else if (do_flip && !fb_fake && fb_fd >= 0 &&
 	    (fb_aperture || fb_apcopy || use_13h) && flip_once() != 0) {
 		printf("WD24X-DOOM flip refused\n");
 		do_flip = 0;

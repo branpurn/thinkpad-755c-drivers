@@ -118,6 +118,7 @@
 #include "wd24adv_s6d.h"
 #include "wd24adv_13h_map.h"
 #include "wd24adv_flip.h"
+#include "wd24adv_age.h"
 #include "wd24adv_latch.h"
 #include "wd24adv_fbops.h"
 #include "wd24adv_ioctl.h"
@@ -2045,6 +2046,7 @@ static struct wd24s6b *s6d_b;
 static struct fb_info *s6d_info;
 static bool s6d_armed, s6d_busy, s6d_13h;
 static unsigned int flip_cpu;
+static struct wd24_age page_age;
 static struct wd24_flip_latch flip_latch;
 static unsigned int flip_skip, flip_wait, flip_latch_to;
 static int flip_used;
@@ -2281,6 +2283,7 @@ static void s6d_vma_close(struct vm_area_struct *vma)
 		hw->be->end(hw);
 		flip_used = 0;
 		flip_cpu = 0;
+		wd24_age_reset(&page_age);
 		wd24_flip_latch_init(&flip_latch);
 		flip_scans = 0;
 		flip_hot = 0;
@@ -2638,17 +2641,29 @@ static int s6d_fb_release(struct fb_info *info, int user)
 	if (gate.has_vma) {
 		s6d_drop_maps();
 		s6d_busy = false;
-		hw_rel();
 		/*
 		 * 13h never called wd24s6b_begin. The end work reads and
 		 * writes the sequencer, graphics, and CRTC index ports.
 		 * Leave that to the trial / rmmod text restore.
+		 *
+		 * drop_maps sets stopping so a fault cannot land during
+		 * the unmap. The 13h session stays armed, so the next
+		 * open must be allowed. Leaving stopping set, or leaving
+		 * the colormap frozen, returns -ENODEV (-19) on that open.
+		 * 640x480 still ends the banking session and stays frozen.
 		 */
+		if (s6d_13h && s6d_armed && s6d_st && s6d_st->active) {
+			s6d_st->stopping = false;
+			s6d_cmap_frozen = false;
+		}
+		hw_rel();
 		if (!s6d_13h && !READ_ONCE(wd24_exiting))
 			schedule_work(&s6d_release_work);
 		return 0;
 	}
 	s6d_busy = false;
+	if (s6d_13h && s6d_armed && s6d_st && s6d_st->active)
+		s6d_cmap_frozen = false;
 	hw_rel();
 	return 0;
 }
@@ -3287,6 +3302,7 @@ static int s6d_flip_now(struct wd24s6d_flip *req)
 	else
 		flip_skip++;
 	flip_cpu = step.cpu;
+	wd24_age_present(&page_age, step.show, step.cpu);
 	wd24_flip_latch_arm(&flip_latch);
 	flip_used = 1;
 	flip_hot = 1;
@@ -3324,6 +3340,76 @@ static int wd24_wait_vsync(void)
 	}
 }
 
+/* Caller holds hw_lock. Copy from the shown page to the CPU page.
+ * PR0A is the bank select already used by the flip. The start address
+ * is not written. The CPU bank is restored before return.
+ */
+static int s6d_preserve_now(const struct wd24_rect *rects, u32 n, u32 *copied)
+{
+	u32 show = page_age.show;
+	u32 cpu = flip_cpu;
+	u32 i, y, x, copied_n = 0;
+	int err = 0;
+
+	if (copied)
+		*copied = 0;
+	if (!s6d_13h || !s6d_armed || !hw || hw->in_text || !s6d_st ||
+	    !s6d_st->active || s6d_st->stopping || !vmem || !s6d_present_src)
+		return -ENODEV;
+	if (show >= WD24_FLIP_PAGES || cpu >= WD24_FLIP_PAGES)
+		return -EINVAL;
+	if (show == cpu)
+		return 0;
+	hw->be->begin(hw);
+	if (!flip_hot)
+		err = wd24_unlock(hw);
+	if (!err)
+		err = wd24_write(hw, WD24_GR, WD24_GR_PR0A,
+				 (u8)(show * WD24_FLIP_PR0A_PAGE1));
+	if (!err) {
+		for (i = 0; i < WD24_PRESENT_SRC; i++)
+			s6d_present_src[i] = readb(vmem + i);
+		err = wd24_write(hw, WD24_GR, WD24_GR_PR0A,
+				 (u8)(cpu * WD24_FLIP_PR0A_PAGE1));
+	}
+	if (!err && n == 0) {
+		for (i = 0; i < WD24_PRESENT_SRC; i++)
+			writeb(s6d_present_src[i], vmem + i);
+		copied_n = WD24_PRESENT_SRC;
+	} else if (!err) {
+		for (i = 0; i < n; i++) {
+			u32 x0 = rects[i].x, y0 = rects[i].y;
+			u32 x1 = x0 + rects[i].w, y1 = y0 + rects[i].h;
+
+			if (x0 >= WD24_PRESENT_SRC_W || y0 >= WD24_PRESENT_SRC_H)
+				continue;
+			if (x1 > WD24_PRESENT_SRC_W)
+				x1 = WD24_PRESENT_SRC_W;
+			if (y1 > WD24_PRESENT_SRC_H)
+				y1 = WD24_PRESENT_SRC_H;
+			for (y = y0; y < y1; y++) {
+				u32 off = y * WD24_PRESENT_SRC_W;
+
+				for (x = x0; x < x1; x++) {
+					writeb(s6d_present_src[off + x],
+					       vmem + off + x);
+					copied_n++;
+				}
+			}
+		}
+	}
+	if (!err)
+		err = wd24_write(hw, WD24_GR, WD24_GR_PR0A,
+				 (u8)(cpu * WD24_FLIP_PR0A_PAGE1));
+	hw->be->end(hw);
+	if (err)
+		return err;
+	flip_hot = 1;
+	if (copied)
+		*copied = copied_n;
+	return 0;
+}
+
 static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
 {
 	struct wd24s6d_present req;
@@ -3354,6 +3440,60 @@ static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
 		if (err)
 			return err;
 		if (copy_to_user((void __user *)arg, &fr, sizeof(fr)))
+			return -EFAULT;
+		return 0;
+	}
+	if (cmd == WD24S6D_IOC_PAGE_AGE) {
+		struct wd24_page_age ag;
+		u32 page;
+		unsigned int i;
+
+		if (copy_from_user(&ag, (void __user *)arg, sizeof(ag)))
+			return -EFAULT;
+		hw_acq();
+		if (!s6d_13h || !s6d_armed || !s6d_st || !s6d_st->active ||
+		    s6d_st->stopping) {
+			hw_rel();
+			return -ENODEV;
+		}
+		page = ag.page == 0xffffffffu ? page_age.cpu : ag.page;
+		if (page >= WD24_AGE_PAGES) {
+			hw_rel();
+			return -EINVAL;
+		}
+		ag.page = page;
+		ag.age = wd24_age_of(&page_age, page);
+		ag.frame = page_age.frame;
+		ag.cpu = page_age.cpu;
+		ag.show = page_age.show;
+		for (i = 0; i < WD24_AGE_PAGES; i++)
+			ag.ages[i] = wd24_age_of(&page_age, i);
+		hw_rel();
+		if (copy_to_user((void __user *)arg, &ag, sizeof(ag)))
+			return -EFAULT;
+		return 0;
+	}
+	if (cmd == WD24S6D_IOC_PRESERVE) {
+		struct wd24s6d_preserve pr;
+		struct wd24_rect rects[WD24_PRESERVE_MAX];
+		u32 n;
+
+		if (copy_from_user(&pr, (void __user *)arg, sizeof(pr)))
+			return -EFAULT;
+		if (!(pr.flags & WD24_FLIP_FLAG_PRESERVE) ||
+		    pr.count > WD24_PRESERVE_MAX)
+			return -EINVAL;
+		n = pr.count;
+		if (n && (!pr.rects ||
+			  copy_from_user(rects, (void __user *)(unsigned long)pr.rects,
+					 n * sizeof(rects[0]))))
+			return n ? -EFAULT : -EINVAL;
+		hw_acq();
+		err = s6d_preserve_now(n ? rects : NULL, n, &pr.copied);
+		hw_rel();
+		if (err)
+			return err;
+		if (copy_to_user((void __user *)arg, &pr, sizeof(pr)))
 			return -EFAULT;
 		return 0;
 	}
@@ -3547,6 +3687,13 @@ static int s6d_fb_pan_display(struct fb_var_screeninfo *var,
 	err = wd24_write(hw, WD24_CR, 0x0c, pan.cr0c);
 	if (!err)
 		err = wd24_write(hw, WD24_CR, 0x0d, pan.cr0d);
+	if (!err) {
+		u32 byte = ((u32)pan.cr0c << 8 | pan.cr0d) << 2;
+		u32 page = wd24_age_page_of_byte(byte);
+
+		if (page < WD24_AGE_PAGES)
+			wd24_age_pan(&page_age, page);
+	}
 	hw->be->end(hw);
 	hw_rel();
 	if (err)
@@ -3724,6 +3871,7 @@ static void s6d_arm(const struct wd24_mode *m)
 	s6d_scan_frame = false;
 	s6d_scan_unmap = false;
 	flip_cpu = 0;
+	wd24_age_reset(&page_age);
 	wd24_flip_latch_init(&flip_latch);
 	flip_skip = 0;
 	flip_wait = 0;
