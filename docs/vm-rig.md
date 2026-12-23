@@ -65,29 +65,29 @@ Pins: `tools/wd24-vm-rig/qemu/pins.env`. Freedoom 0.13.0 is fetched as a
 legal IWAD and is omitted from the 36 MiB guest unless
 `WD24X_INCLUDE_IWAD=1`. Copyrighted Doom WADs are not fetched or committed.
 
-## Live run against 5475662 (this VM)
+## Live run against 04abc4b (this VM)
 
 Guest: `qemu-system-i386 -M isapc -cpu 486 -m 36 -accel tcg` with device
 `wd90c24`. Kernel `6.18.57-wd24vm` `CONFIG_M486`. Module vermagic
-`6.18.57-wd24vm mod_unload 486`. Driver is `5475662` (`wd24adv.ko` rebuilt
-out of tree; this tree does not edit `modules/wd24adv/`). 331 captured
-fields.
+`6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b` (`wd24adv.ko` rebuilt
+out of tree with stock `Kbuild` `-Werror=frame-larger-than=1280`; this tree
+does not edit `modules/wd24adv/`). 331 captured fields.
 
-**20 PASS / 2 FAIL / 1 SKIP** (22 checks)
+**21 PASS / 1 FAIL / 1 SKIP** (22 checks)
 
 | check | result | measured |
 | --- | --- | --- |
 | host `test_model` | PASS | packed8 + PR1 split + `field_millihz=70086` |
 | host `test_analyze` | PASS | desktop classifier + magenta fixture |
-| `wd24adv.ko` i486 build | **FAIL** | stock `Kbuild` `-Werror=frame-larger-than=1280` rejects `s6d_cmap_publish` (`frame size of 1548 bytes is larger than 1280 bytes`). Live `.ko` was produced with a rig-only 2048-byte override; sources were not patched. |
+| `wd24adv.ko` i486 build | PASS | stock 1280-byte frame cap; no compile or modpost errors against 6.18.57-wd24vm |
 | `trial=0` 640×480 load | PASS | `640x480-8 set: trial=0, mode stays until text or rmmod`; `WD24-LIVE-640-RC=0` |
 | 640×480 Mode load | PASS | mismatches 0 |
 | `FB_ACTIVATE_TEST` | PASS | `activate_test rc=0 errno=0 activate_out=2` |
 | `FBIOPUTCMAP` | PASS | `cmap_put=0`; capture shows remapped teal split + magenta marker |
 | 64 KiB mmap scan | PASS | `banks=5 bytes=307200 bad=0 sigbus=0` |
 | second `/dev/fb0` while mapped | PASS | `open2_while_mapped fd=-1 errno=16` (`EBUSY`) |
-| reopen `/dev/fb0` after close | PASS | `open3_after_close fd=3 errno=0`. 5475662 closed the cmap-publish `-EIO`. |
-| `wd24_fbtest --device /dev/fb0 --cmap` | **FAIL** | opened `/dev/fb0` (no `-19`). No `wd24_fbtest live:` summary: `Bus error`, `WD24-FBTEST-RC=135`. Five printed FAILs, 45 silent passes before the crash (see below). |
+| reopen `/dev/fb0` after close | PASS | `open3_after_close fd=3 errno=0` |
+| `wd24_fbtest --device /dev/fb0 --cmap` | **FAIL** | `wd24_fbtest live: 58 passed, 2 failed, 5 skipped`; `WD24-FBTEST-RC=1` |
 | `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
 | PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
 | PARTIAL fake 3-page | PASS | `frames=16 stale=0` |
@@ -100,23 +100,17 @@ fields.
 | rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
 | Freedoom / `wd24x-doom` | SKIP | tiny i486 kernel has no ATA/FAT; 28 MiB IWAD is not in the 36 MiB RAM disk |
 
-5475662 closed the 640×480 mapped reopen (`open3 errno=0`). Stock i486
-module compile still hits the module's own 1280-byte frame cap because
-`s6d_cmap_publish` now keeps two 768-byte DAC buffers. `wd24_fbtest`
-now gets past open and dies later. This rig did not patch
-`modules/wd24adv/`.
+04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
+cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
+`copy_from_user`, and reopen stays `errno=0`. The two remaining
+`wd24_fbtest` FAILs are a 640×480 banked mmap paint at offset `0x10000`
+(`S6d: fault off=10000: -5`) and `PRESENT while mapped` after that
+latch. This rig did not patch `modules/wd24adv/`.
 
-`wd24_fbtest` printed FAILs (passes are silent until the missing
-summary line):
+`wd24_fbtest live: 58 passed, 2 failed, 5 skipped`
 
-1. `FAIL FLIP 640x480 ENODEV (got -14 want -19)`
-2. `FAIL read /dev/fb0 ENODEV (got -22 want -19)` plus `fb_WARN_ON_ONCE(!info->fbops->fb_read)`
-3. `FAIL write /dev/fb0 ENODEV (got -22 want -19)` plus `fb_WARN_ON_ONCE(!info->fbops->fb_write)`
-4. `FAIL mmap write/readback` (`S6d: fault off=10000: -5`)
-5. `FAIL PRESENT while mapped` then `Bus error`
-
-Reconstructed tally at the crash: **45 passed, 5 failed**, then SIGBUS
-before `wd24_fbtest live: N passed, M failed, K skipped`.
+1. `FAIL mmap write/readback`
+2. `FAIL PRESENT while mapped`
 
 See-through / glass sprites did not reproduce on this QEMU model in either
 flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels

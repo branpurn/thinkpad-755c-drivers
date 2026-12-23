@@ -57,17 +57,7 @@ if [ ! -f "$KOBJ/Module.symvers" ]; then
 	make -C "$KSRC" O="$KOBJ" ARCH=i386 -j"$JOBS" \
 		KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=wd24vm modules
 fi
-# Kbuild pins -Werror=frame-larger-than=1280. 5475662's s6d_cmap_publish
-# has two 768-byte DAC buffers (1548-byte frame). Stock compile is tried
-# first; the override is only the live-rig workaround, not a driver edit.
-mod_m="ARCH=i386 M=$ROOT/modules/wd24adv"
-if ! make -C "$KOBJ" $mod_m -j"$JOBS" modules; then
-	echo "wd24adv: stock -Werror=frame-larger-than=1280 failed; retry 2048" >&2
-	make -C "$KOBJ" $mod_m -j"$JOBS" \
-		ccflags-remove-y='-Werror=frame-larger-than=1280' \
-		CFLAGS_wd24adv_main.o='-Werror=frame-larger-than=2048' \
-		modules
-fi
+make -C "$KOBJ" ARCH=i386 M="$ROOT/modules/wd24adv" -j"$JOBS" modules
 cp -f "$ROOT/modules/wd24adv/wd24adv.ko" "$BUILD/wd24adv.ko"
 
 # --- busybox ---
