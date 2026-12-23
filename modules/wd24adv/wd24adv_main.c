@@ -16,8 +16,8 @@
  * standard VGA registers, DAC and all four 64 KiB planes as Linux vgastate
  * does) and restored on unload.  A mode is set only on request (mode= at
  * load or "mode NAME" written to /proc/wd24adv/control) and is reverted to
- * text after trial= seconds (5..600, default 15, cannot be disabled) unless
- * "confirm" is written first.  Every write is read back; a difference stops
+ * text after trial= seconds (5..600, default 15) unless "confirm" is
+ * written first. trial=0 leaves the mode up until text or rmmod.  Every write is read back; a difference stops
  * and restores.  Requires the VGA text console (vgacon) with no
  * framebuffer console and no X server: see README.md "Live test".
  *
@@ -106,6 +106,8 @@
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <linux/timer.h>
+#include <linux/platform_device.h>
+#include <linux/pm.h>
 
 #include "wd24adv_core.h"
 #include "wd24adv_s2.h"
@@ -174,7 +176,7 @@ MODULE_PARM_DESC(settle_blank, "packed-8 mode: restore BIOS SR06 before unblank 
 
 static unsigned int trial = 15;
 module_param(trial, uint, 0444);
-MODULE_PARM_DESC(trial, "live: revert a mode to text after N s unless confirmed (5..600, default 15; 0 refused)");
+MODULE_PARM_DESC(trial, "live: revert a mode to text after N s unless confirmed (5..600, default 15). 0 leaves the mode up until text or rmmod");
 
 static char *also_conflict = "";
 module_param(also_conflict, charp, 0444);
@@ -742,6 +744,7 @@ static void s6b_stop(const char *why);
 static void s6b_free(void);
 static void s6d_stop(const char *why);
 static void s6d_free(void);
+static void s6d_pm_unregister(void);
 
 static int hw_run(enum hw_op op, const struct wd24_mode *m)
 {
@@ -851,9 +854,14 @@ static int hw_mode(const struct wd24_mode *m)
 		 * never runs. mod_timer stays on the CPU that armed it.
 		 * A cmap publish with no mmap must not be required to fire it.
 		 */
-		mod_timer(&trial_timer, jiffies + (unsigned long)trial * HZ);
-		pr_info("%s set: write \"confirm\" to /proc/wd24adv/control within %u s or it reverts to text\n",
-			m->name, trial);
+		if (trial) {
+			mod_timer(&trial_timer, jiffies + (unsigned long)trial * HZ);
+			pr_info("%s set: write \"confirm\" to /proc/wd24adv/control within %u s or it reverts to text\n",
+				m->name, trial);
+		} else {
+			pr_info("%s set: trial=0, mode stays until text or rmmod\n",
+				m->name);
+		}
 	}
 	return err;
 }
@@ -3613,7 +3621,12 @@ static int s6d_fb_check_var(struct fb_var_screeninfo *var,
 	if (var->xres != info->var.xres || var->yres != info->var.yres ||
 	    var->bits_per_pixel != info->var.bits_per_pixel)
 		return -EINVAL;
-	*var = info->var;
+	{
+		unsigned int activate = var->activate;
+
+		*var = info->var;
+		wd24_check_var_keep_activate(activate, &var->activate);
+	}
 	return 0;
 }
 
@@ -3749,6 +3762,7 @@ static void s6d_free(void)
 		framebuffer_release(s6d_info);
 		s6d_info = NULL;
 	}
+	s6d_pm_unregister();
 	vfree(s6d_st);
 	vfree(s6d_b);
 	vfree(s6d_present_src);
@@ -3757,6 +3771,111 @@ static void s6d_free(void)
 	s6d_b = NULL;
 	s6d_present_src = NULL;
 	s4fb = NULL;
+}
+
+static struct platform_device *s6d_pdev;
+static bool s6d_pm_driver;
+static bool s6d_pm_suspended;
+
+/* Suspend hands the BIOS the text state it saved. No PR19, PR57, or
+ * PR4 bit 5 write: wd24adv never changed those. Resume stays in text.
+ */
+static int wd24_pm_suspend(struct device *dev)
+{
+	(void)dev;
+	if (!hw || hw_dead || !live)
+		return 0;
+	timer_delete_sync(&trial_timer);
+	cancel_work_sync(&trial_work);
+	hw_acq();
+	if (hw && !hw->in_text) {
+		hw_run(OP_TEXT, NULL);
+		console_lock();
+		if (hw->be && hw->be->begin)
+			hw->be->begin(hw);
+		(void)wd24_plan_load(hw);
+		if (hw->be && hw->be->end)
+			hw->be->end(hw);
+		console_unlock();
+		s6d_pm_suspended = true;
+		pr_info("suspend: text mode handed back\n");
+	}
+	hw_rel();
+	return 0;
+}
+
+static int wd24_pm_resume(struct device *dev)
+{
+	(void)dev;
+	if (!s6d_pm_suspended)
+		return 0;
+	s6d_pm_suspended = false;
+	pr_info("resume: staying in text\n");
+	return 0;
+}
+
+static int wd24_pm_freeze(struct device *dev)
+{
+	return wd24_pm_suspend(dev);
+}
+
+static int wd24_pm_thaw(struct device *dev)
+{
+	return wd24_pm_resume(dev);
+}
+
+static int wd24_pm_poweroff(struct device *dev)
+{
+	return wd24_pm_suspend(dev);
+}
+
+static int wd24_pm_restore(struct device *dev)
+{
+	return wd24_pm_resume(dev);
+}
+
+static const struct dev_pm_ops wd24_pm_ops = {
+	.suspend = wd24_pm_suspend,
+	.resume = wd24_pm_resume,
+	.freeze = wd24_pm_freeze,
+	.thaw = wd24_pm_thaw,
+	.poweroff = wd24_pm_poweroff,
+	.restore = wd24_pm_restore,
+};
+
+static struct platform_driver wd24_pdrv = {
+	.driver = {
+		.name = "wd24adv",
+		.pm = pm_sleep_ptr(&wd24_pm_ops),
+	},
+};
+
+static void s6d_pm_register(void)
+{
+	if (s6d_pdev || !live)
+		return;
+	if (platform_driver_register(&wd24_pdrv))
+		return;
+	s6d_pm_driver = true;
+	s6d_pdev = platform_device_register_simple("wd24adv", -1, NULL, 0);
+	if (IS_ERR(s6d_pdev)) {
+		s6d_pdev = NULL;
+		platform_driver_unregister(&wd24_pdrv);
+		s6d_pm_driver = false;
+		pr_warn("no platform device: suspend will not restore text\n");
+	}
+}
+
+static void s6d_pm_unregister(void)
+{
+	if (s6d_pdev) {
+		platform_device_unregister(s6d_pdev);
+		s6d_pdev = NULL;
+	}
+	if (s6d_pm_driver) {
+		platform_driver_unregister(&wd24_pdrv);
+		s6d_pm_driver = false;
+	}
 }
 
 static int s6d_setup(void)
@@ -3783,7 +3902,8 @@ static int s6d_setup(void)
 	memset(s6d_b, 0, sizeof(*s6d_b));
 	wd24s6d_init(s6d_st, s6d_b, s6d_thrash_bound);
 
-	info = framebuffer_alloc(0, NULL);
+	s6d_pm_register();
+	info = framebuffer_alloc(0, s6d_pdev ? &s6d_pdev->dev : NULL);
 	if (!info)
 		return -ENOMEM;
 	s6d_info = info;
@@ -4248,7 +4368,12 @@ static int __init wd24adv_init(void)
 		return -EINVAL;
 	}
 	{
-		struct wd24_load_params lp = {
+		struct wd24_load_params lp;
+
+		if (wd24_cmap_desktop_default(s6d_cmap, s6d, dryrun, live,
+					      s6d_bind, s6d_fbcon))
+			s6d_cmap = 1;
+		lp = (struct wd24_load_params){
 			.dryrun = dryrun, .live = live, .s6d = s6d,
 			.bind = s6d_bind, .fbcon = s6d_fbcon, .cmap = s6d_cmap,
 			.s1 = s1, .s2 = s2, .s3 = s3, .s4 = s4, .s5 = s5,

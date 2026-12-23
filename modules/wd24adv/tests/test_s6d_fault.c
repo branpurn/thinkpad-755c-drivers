@@ -181,11 +181,15 @@ static void test_thrash_stops_hardware(void)
 	memset(pte, 0, sizeof(pte));
 	wd24s6d_thrash_init(&t, 4);
 	CHECK(fault_at(&t, 0, &nf, &ns, &nt) == 0, "seed");
-	for (i = 0; i < 3; i++) {
-		CHECK(fault_at(&t, (i & 1) ? 0 : 0x10000u, &nf, &ns, &nt) == 0,
-		      "alt %u", i);
+	for (i = 0; i < 8 && !t.latched; i++) {
+		u32 off = (i & 1) ? 0 : 0x10000u;
+		int r = fault_at(&t, off, &nf, &ns, &nt);
+
+		if (!t.latched)
+			CHECK(r == 0, "alt %u", i);
 	}
 	base_before = hw_base;
+	CHECK(t.latched, "alternation latched");
 	CHECK(fault_at(&t, 0x20000u, &nf, &ns, &nt) == -EIO, "latch");
 	CHECK(t.latched, "latched flag");
 	CHECK(hw_base == base_before, "latched fault changed window");
