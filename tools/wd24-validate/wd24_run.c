@@ -2,12 +2,14 @@
 /* Drive the 13h model through the validation scenes and optional video. */
 #include "wd24_chip.h"
 
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/io.h>
 #include <sys/mman.h>
 
 #include "../../modules/wd24adv/wd24adv_ioctl.h"
@@ -238,21 +240,21 @@ static int self_median(void)
 	       count_over2x(flat, 0) == ~0u;
 }
 
-/* 1 = saw 3DA bit 3 low then high. 0 = timed out. -1 = no port. */
+/* 1 = saw 3DA bit 3 low then high. 0 = timed out. -1 = no port.
+ * tc755x has no /dev/port. ioperm grants 3DA and inb reads it.
+ */
 static int retrace_edge(void)
 {
-	static int pfd = -2;
+	static int ready = -2;
 	int i, saw_low = 0;
 
-	if (pfd == -2)
-		pfd = open("/dev/port", O_RDONLY);
-	if (pfd < 0)
+	if (ready == -2)
+		ready = ioperm(0x3da, 1, 1) == 0 ? 1 : -1;
+	if (ready < 0)
 		return -1;
 	for (i = 0; i < 2000000; i++) {
-		unsigned char b;
+		unsigned char b = inb(0x3da);
 
-		if (pread(pfd, &b, 1, 0x3da) != 1)
-			return -1;
 		if (b & 0x08) {
 			if (saw_low)
 				return 1;
@@ -344,6 +346,10 @@ static int device_run(void)
 			cards_bad = -1;
 			break;
 		}
+		/* Markers flip too. The strobe check uses this count to
+		 * name the page the next flip will show.
+		 */
+		shown++;
 		sleep(2);
 	}
 	if (cards_bad >= 0) {

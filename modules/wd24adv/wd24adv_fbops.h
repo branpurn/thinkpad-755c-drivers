@@ -20,6 +20,16 @@ typedef uint8_t u8;
 #define WD24_SR01_SCREEN_OFF	0x20u
 #define WD24_BLANK_UNBLANK	0
 
+/* fb_set_var copies the checked var back. activate must stay what the
+ * caller passed, or FB_ACTIVATE_TEST becomes FB_ACTIVATE_NOW.
+ */
+static inline void wd24_check_var_keep_activate(unsigned int activate,
+						unsigned int *out)
+{
+	if (out)
+		*out = activate;
+}
+
 /* 0 = unblank (bit clear), 1 = screen off (bit set). */
 static inline int wd24_blank_sr01(int blank, u8 sr01, u8 *out)
 {

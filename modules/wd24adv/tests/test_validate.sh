@@ -86,6 +86,16 @@ if grep -n 'pout(0x' "$VAL/wd24_probe.c" | grep -v '0x3d4'; then
 else
 	ok
 fi
+if grep -q 'open("/dev/port"' "$VAL/wd24_probe.c" "$VAL/wd24_run.c"; then
+	bad "dev port"
+else
+	ok
+fi
+if grep -q 'ioperm(0x3da' "$VAL/wd24_run.c" && grep -q 'inb(0x3da)' "$VAL/wd24_run.c"; then
+	ok
+else
+	bad "3da ioperm"
+fi
 
 if command -v busybox >/dev/null 2>&1; then
 	if WD24X_VALIDATE_MODEL=1 WD24X_VALIDATE_BIN="$BIN" \

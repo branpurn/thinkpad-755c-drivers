@@ -26,9 +26,9 @@ int main(void)
 		T(w[i].base != w[i - 1].base, "window steps forward");
 
 	frame = wd24_present_mmap_latch(8, 32, &faults, &at);
-	T(frame >= 0 && frame < 8, "mmap latches inside eight frames");
-	T(faults <= 32, "latch stops the fault count");
-	T(at >= 32, "consecutive switches reached the bound");
+	T(frame < 0, "eight sequential frames do not latch");
+	T(faults == 40, "eight frames are forty window faults");
+	T(at == 0, "a forward scan does not count as thrash");
 
 	frame = wd24_present_mmap_latch(1, 32, &faults, &at);
 	T(frame < 0 && faults == 5, "one frame is five faults");

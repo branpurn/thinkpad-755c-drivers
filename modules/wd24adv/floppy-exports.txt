@@ -26,6 +26,7 @@ kmalloc_caches
 memcmp
 mod_timer
 __module_get
+__platform_driver_register
 module_put
 mutex_lock
 mutex_trylock
@@ -35,6 +36,9 @@ param_ops_bool
 param_ops_charp
 param_ops_int
 param_ops_uint
+platform_device_register_full
+platform_device_unregister
+platform_driver_unregister
 pgprot_framebuffer
 _printk
 proc_create_data
