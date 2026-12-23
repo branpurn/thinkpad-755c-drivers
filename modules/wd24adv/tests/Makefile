@@ -32,6 +32,8 @@ test: test_core xcheck test_vga test_engine test_s1 test_s2 test_s3 test_s4 test
 	dash ./test_cmap_phase1_run.sh
 	./test_cmap_check
 	./test_cmap_abi
+	$(CC) $(CFLAGS) -I. -o /tmp/wd24-test-cmap-reopen test_cmap_reopen.c vgamodel.c $(CORE)
+	/tmp/wd24-test-cmap-reopen
 	python3 ./test_cmap_audit.py
 	dash ./test_cmap_p23_run.sh
 	dash ./test_tty_order.sh

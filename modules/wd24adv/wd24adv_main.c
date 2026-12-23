@@ -49,11 +49,14 @@
  *     This is not skip_vt_switch and not DEFERRED_TAKEOVER (that needs FB=y).
  *   s6d_cmap=0 (default) — no fb_setcmap. FBIOGETCMAP stays -EINVAL.
  *   s6d_cmap=1 — refused unless s6d=1 s6d_fbcon=1 s6d_bind=0 dryrun=0
- *     live=1 mode=640x480-8 and no other stage. Userspace open reads the
- *     DAC with the vgastate sequence and publishes it only when it
- *     matches the load snapshot. FBIOPUTCMAP then writes 3C8/3C9 and
- *     returns 0 only after a 3C9 readback. fbcon cannot call it: bind
- *     is 0, and the hook also refuses while busy is 0.
+ *     live=1 mode=640x480-8 and no other stage. The first userspace open
+ *     reads the DAC with the vgastate sequence and publishes it only when
+ *     it matches the load snapshot. A later open, after close left
+ *     published set, matches that read against the published cache,
+ *     because FBIOPUTCMAP may have changed colour RAM. The snapshot stays
+ *     the restore image. FBIOPUTCMAP then writes 3C8/3C9 and returns 0
+ *     only after a 3C9 readback. fbcon cannot call it: bind is 0, and
+ *     the hook also refuses while busy is 0.
  * pattern is a bool (1=bars, 0=skip), not a pattern id.
  * Do not printk while holding hw_lock unless the fb draw path can nest:
  * after fbcon binds, printk on console=tty0 re-enters imageblit.
@@ -2457,13 +2460,22 @@ static void s6d_cmap_apply(struct fb_info *info, struct wd24_cmap_fault f)
 /* Caller holds info->lock and hw_lock. A matching read publishes <<10.
  * The read writes 3C6=FFh and 3C7=00 before the compare. It does not
  * write 3C9. A mismatch latches failed and does not free the cache.
-  * busy is the caller's job, after this returns 0.
-  */
+ * busy is the caller's job, after this returns 0.
+ *
+ * The first open compares the load snapshot and expands that snapshot
+ * into the cache. Close leaves published set, and FBIOPUTCMAP changes
+ * colour RAM without touching the snapshot. A later open therefore
+ * compares the published cache and leaves that cache in place. Expanding
+ * the snapshot over it would drop the colours the previous client wrote,
+ * and comparing the snapshot would return -EIO after a successful PUT.
+ */
 static int s6d_cmap_publish(struct fb_info *info)
 {
 	u8 live_dac[768];
+	u8 expect[768];
 	struct wd24_cmap_fault f;
 	int err;
+	int have_rgb;
 
 	BUILD_BUG_ON(EPERM != 1 || EIO != 5 || EBUSY != 16 ||
 		     ENODEV != 19 || EINVAL != 22);
@@ -2476,6 +2488,19 @@ static int s6d_cmap_publish(struct fb_info *info)
 	if (err || !hw || !hw->io || !hw->be->dac_read)
 		return err ? err : -ENODEV;
 	hw->be->dac_read(hw, 0xff, live_dac);
+	have_rgb = info->cmap.red && info->cmap.green && info->cmap.blue;
+	if (s6d_cmap_published) {
+		if (!wd24_cmap_publish_reopen(1, info->cmap.len, have_rgb))
+			return -ENODEV;
+		wd24_dac_pack_cache(info->cmap.red, info->cmap.green,
+				    info->cmap.blue, expect);
+		if (wd24_dac_diff6(live_dac, expect)) {
+			f = wd24_cmap_read_mismatch();
+			s6d_cmap_apply(info, f);
+			return f.err;
+		}
+		return 0;
+	}
 	if (wd24_dac_diff6(live_dac, hw->cmap)) {
 		f = wd24_cmap_read_mismatch();
 		s6d_cmap_apply(info, f);
