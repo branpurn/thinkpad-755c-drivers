@@ -63,7 +63,8 @@ for c in dummy am_map doomdef doomstat dstrings d_event d_items d_iwad d_loop d_
 done
 $CC $CFLAGS -Werror -c "$ROOT/doomgeneric_wd24.c" -o /tmp/wd24-doom-obj/doomgeneric_wd24.o
 $CC $CFLAGS -Werror -c "$ROOT/wd24x-tty-own.c" -o /tmp/wd24-doom-obj/wd24x-tty-own.o
-$CC $CFLAGS $objs /tmp/wd24-doom-obj/doomgeneric_wd24.o /tmp/wd24-doom-obj/wd24x-tty-own.o -o "$OUT" -lm
+$CC $CFLAGS -Werror -c "$ROOT/../libwd24/wd24.c" -o /tmp/wd24-doom-obj/wd24.o
+$CC $CFLAGS $objs /tmp/wd24-doom-obj/doomgeneric_wd24.o /tmp/wd24-doom-obj/wd24x-tty-own.o /tmp/wd24-doom-obj/wd24.o -o "$OUT" -lm
 $STRIP -o "$OUT.s" "$OUT"
 $CC $CFLAGS -Werror -o /tmp/wd24x-tty-key "$ROOT/wd24x-tty-key.c" "$ROOT/wd24x-tty-own.c"
 $STRIP -o /tmp/wd24x-tty-key.s /tmp/wd24x-tty-key

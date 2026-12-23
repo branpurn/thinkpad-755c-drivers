@@ -63,6 +63,11 @@ test: test_core xcheck test_vga test_engine test_s1 test_s2 test_s3 test_s4 test
 	dash ./test_validate.sh
 	$(CC) $(CFLAGS) -o /tmp/wd24-test-latch test_latch.c
 	/tmp/wd24-test-latch
+	$(CC) $(CFLAGS) -o /tmp/wd24-test-buffer-age test_buffer_age.c
+	/tmp/wd24-test-buffer-age
+	$(CC) $(CFLAGS) -I../../../tools/libwd24 -o /tmp/wd24-partial ../../../tools/libwd24/wd24_partial.c ../../../tools/libwd24/wd24.c
+	WD24_PARTIAL_FAKE=1 WD24_PARTIAL_PAGES=2 /tmp/wd24-partial
+	WD24_PARTIAL_FAKE=1 WD24_PARTIAL_PAGES=3 WD24_PARTIAL_PPM=/tmp/wd24-partial.ppm /tmp/wd24-partial
 	$(CC) $(CFLAGS) -o /tmp/wd24-test-fbops test_fbops.c
 	/tmp/wd24-test-fbops
 	$(CC) $(CFLAGS) -I../../../tools/wd24-doom -o /tmp/wd24-test-tty-own ../../../tools/wd24-doom/test_tty_own.c ../../../tools/wd24-doom/wd24x-tty-own.c -lutil
