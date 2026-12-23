@@ -101,6 +101,7 @@ test: test_core xcheck test_vga test_engine test_s1 test_s2 test_s3 test_s4 test
 	$(CC) $(CFLAGS) -o /tmp/wd24-test-p0-desktop test_p0_desktop.c
 	/tmp/wd24-test-p0-desktop
 	dash ./test_p0_pm.sh
+	dash ./test_live_bugs.sh
 
 test_core: test_core.c $(CORE) ../wd24adv_core.h
 	$(CC) $(CFLAGS) -o $@ test_core.c $(CORE)

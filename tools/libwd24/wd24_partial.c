@@ -130,8 +130,9 @@ static int device_run(unsigned frames)
 	int fd = open("/dev/fb0", O_RDWR);
 	uint8_t *map;
 	struct wd24 *d = NULL;
-	unsigned f, bad = 0;
+	unsigned f, bad = 0, last_age = 0;
 	uint8_t ref[WD24_FRAME];
+	struct wd24_damage dmg[3];
 
 	if (fd < 0)
 		return 1;
@@ -148,8 +149,6 @@ static int device_run(unsigned frames)
 	for (f = 0; f < frames; f++) {
 		uint32_t age = 0;
 		uint8_t *back = wd24_begin_frame(d, &age);
-		struct wd24_damage dmg[2];
-
 		if (!back)
 			break;
 		reference(ref, f);
@@ -159,13 +158,16 @@ static int device_run(unsigned frames)
 			paint(back, f);
 		dmg[0] = (struct wd24_damage){ 8u + f * 3u, 40, 16, 16 };
 		dmg[1] = (struct wd24_damage){ 0, 168, 320, 32 };
+		if (f)
+			dmg[2] = (struct wd24_damage){ 8u + (f - 1u) * 3u, 40, 16, 16 };
 		if (memcmp(back, ref, WD24_FRAME))
 			bad++;
-		if (wd24_end_frame(d, dmg, age == 0 ? 0 : 2))
+		if (wd24_end_frame(d, dmg, age == 0 ? 0 : (f ? 3u : 2u)))
 			break;
+		last_age = age;
 	}
-	printf("PARTIAL device frames=%u stale=%u age=%d\n", f, bad,
-	       wd24_age_supported(d));
+	printf("PARTIAL device frames=%u stale=%u age=%u supported=%d\n", f, bad,
+	       last_age, wd24_age_supported(d));
 	wd24_detach(d);
 	munmap(map, 65536);
 	close(fd);
