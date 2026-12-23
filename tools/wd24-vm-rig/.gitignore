@@ -1,0 +1,3 @@
+__pycache__/
+*.pyc
+/analyze/console_check.json
