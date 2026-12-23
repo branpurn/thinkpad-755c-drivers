@@ -31,6 +31,7 @@ struct wd24s6d_thrash {
 	u32 bound;		/* latch when switches reaches bound */
 	u32 trips;		/* how many times the latch fired */
 	u8 latched;		/* sticky until reset */
+	s32 dir;		/* +1 forward window, -1 back, 0 quiet */
 };
 
 static inline void wd24s6d_thrash_init(struct wd24s6d_thrash *t, u32 bound)
@@ -40,6 +41,7 @@ static inline void wd24s6d_thrash_init(struct wd24s6d_thrash *t, u32 bound)
 	t->bound = bound ? bound : WD24S6D_THRASH_BOUND_DEFAULT;
 	t->trips = 0;
 	t->latched = 0;
+	t->dir = 0;
 }
 
 static inline void wd24s6d_thrash_reset(struct wd24s6d_thrash *t)
@@ -66,10 +68,33 @@ static inline int wd24s6d_thrash_note(struct wd24s6d_thrash *t, u32 win)
 	}
 	if (win == t->cur) {
 		t->switches = 0;
+		t->dir = 0;
 		return 0;
 	}
-	t->cur = win;
-	t->switches++;
+	/* A shadow memcpy walks forward one 64 KiB window at a time, and
+	 * the next frame starts again at window 0. Those faults are not
+	 * the livelock: one instruction spanning a bank alternates the
+	 * two adjacent windows. Forward steps and a jump of more than one
+	 * window reset the count. A step back to the previous window, or
+	 * the forward half of that alternation, increments it.
+	 */
+	if (win == t->cur + 16u) {
+		if (t->dir < 0)
+			t->switches++;
+		else
+			t->switches = 0;
+		t->cur = win;
+		t->dir = 1;
+	} else if (t->cur >= 16u && win == t->cur - 16u) {
+		t->cur = win;
+		t->dir = -1;
+		t->switches++;
+	} else {
+		t->cur = win;
+		t->dir = 0;
+		t->switches = 0;
+		return 0;
+	}
 	if (t->switches >= t->bound) {
 		t->latched = 1;
 		t->trips++;
@@ -83,8 +108,10 @@ static inline int wd24s6d_thrash_note(struct wd24s6d_thrash *t, u32 win)
  */
 static inline void wd24s6d_thrash_quiet(struct wd24s6d_thrash *t)
 {
-	if (!t->latched)
+	if (!t->latched) {
 		t->switches = 0;
+		t->dir = 0;
+	}
 }
 
 #endif

@@ -43,7 +43,10 @@ static inline u32 wd24_age_of(const struct wd24_age *a, u32 page)
 {
 	if (!a || page >= WD24_AGE_PAGES || !a->seen[page])
 		return 0;
-	return a->frame - a->seen[page];
+	/* EGL age: 1 means this page was the previous present. A 3-page
+	 * ring returns the page shown three presents ago with age 3.
+	 */
+	return a->frame - a->seen[page] + 1u;
 }
 
 /* A present showed `show` and left the CPU window on `cpu`. */

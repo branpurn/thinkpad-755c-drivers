@@ -130,7 +130,8 @@ uint8_t *wd24_begin_frame(struct wd24 *d, uint32_t *age)
 
 			memset(&pr, 0, sizeof(pr));
 			pr.flags = WD24_FLIP_FLAG_PRESERVE;
-			(void)ioctl(d->fd, WD24S6D_IOC_PRESERVE, &pr);
+			if (ioctl(d->fd, WD24S6D_IOC_PRESERVE, &pr) != 0)
+				d->age = 0;
 		} else {
 			struct wd24s6d_preserve pr;
 
@@ -138,8 +139,11 @@ uint8_t *wd24_begin_frame(struct wd24 *d, uint32_t *age)
 			pr.flags = WD24_FLIP_FLAG_PRESERVE;
 			pr.count = n;
 			pr.rects = (uint64_t)(uintptr_t)rects;
-			(void)ioctl(d->fd, WD24S6D_IOC_PRESERVE, &pr);
+			if (ioctl(d->fd, WD24S6D_IOC_PRESERVE, &pr) != 0)
+				d->age = 0;
 		}
+		if (age)
+			*age = d->age;
 	}
 	return d->map;
 }

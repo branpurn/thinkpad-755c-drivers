@@ -16,8 +16,8 @@
  * standard VGA registers, DAC and all four 64 KiB planes as Linux vgastate
  * does) and restored on unload.  A mode is set only on request (mode= at
  * load or "mode NAME" written to /proc/wd24adv/control) and is reverted to
- * text after trial= seconds (5..600, default 15, cannot be disabled) unless
- * "confirm" is written first.  Every write is read back; a difference stops
+ * text after trial= seconds (5..600, default 15) unless "confirm" is
+ * written first. trial=0 leaves the mode up until text or rmmod.  Every write is read back; a difference stops
  * and restores.  Requires the VGA text console (vgacon) with no
  * framebuffer console and no X server: see README.md "Live test".
  *
@@ -49,11 +49,14 @@
  *     This is not skip_vt_switch and not DEFERRED_TAKEOVER (that needs FB=y).
  *   s6d_cmap=0 (default) — no fb_setcmap. FBIOGETCMAP stays -EINVAL.
  *   s6d_cmap=1 — refused unless s6d=1 s6d_fbcon=1 s6d_bind=0 dryrun=0
- *     live=1 mode=640x480-8 and no other stage. Userspace open reads the
- *     DAC with the vgastate sequence and publishes it only when it
- *     matches the load snapshot. FBIOPUTCMAP then writes 3C8/3C9 and
- *     returns 0 only after a 3C9 readback. fbcon cannot call it: bind
- *     is 0, and the hook also refuses while busy is 0.
+ *     live=1 mode=640x480-8 and no other stage. The first userspace open
+ *     reads the DAC with the vgastate sequence and publishes it only when
+ *     it matches the load snapshot. A later open, after close left
+ *     published set, matches that read against the published cache,
+ *     because FBIOPUTCMAP may have changed colour RAM. The snapshot stays
+ *     the restore image. FBIOPUTCMAP then writes 3C8/3C9 and returns 0
+ *     only after a 3C9 readback. fbcon cannot call it: bind is 0, and
+ *     the hook also refuses while busy is 0.
  * pattern is a bool (1=bars, 0=skip), not a pattern id.
  * Do not printk while holding hw_lock unless the fb draw path can nest:
  * after fbcon binds, printk on console=tty0 re-enters imageblit.
@@ -106,6 +109,8 @@
 #include <linux/workqueue.h>
 #include <linux/jiffies.h>
 #include <linux/timer.h>
+#include <linux/platform_device.h>
+#include <linux/pm.h>
 
 #include "wd24adv_core.h"
 #include "wd24adv_s2.h"
@@ -174,7 +179,7 @@ MODULE_PARM_DESC(settle_blank, "packed-8 mode: restore BIOS SR06 before unblank 
 
 static unsigned int trial = 15;
 module_param(trial, uint, 0444);
-MODULE_PARM_DESC(trial, "live: revert a mode to text after N s unless confirmed (5..600, default 15; 0 refused)");
+MODULE_PARM_DESC(trial, "live: revert a mode to text after N s unless confirmed (5..600, default 15). 0 leaves the mode up until text or rmmod");
 
 static char *also_conflict = "";
 module_param(also_conflict, charp, 0444);
@@ -742,6 +747,7 @@ static void s6b_stop(const char *why);
 static void s6b_free(void);
 static void s6d_stop(const char *why);
 static void s6d_free(void);
+static void s6d_pm_unregister(void);
 
 static int hw_run(enum hw_op op, const struct wd24_mode *m)
 {
@@ -851,9 +857,14 @@ static int hw_mode(const struct wd24_mode *m)
 		 * never runs. mod_timer stays on the CPU that armed it.
 		 * A cmap publish with no mmap must not be required to fire it.
 		 */
-		mod_timer(&trial_timer, jiffies + (unsigned long)trial * HZ);
-		pr_info("%s set: write \"confirm\" to /proc/wd24adv/control within %u s or it reverts to text\n",
-			m->name, trial);
+		if (trial) {
+			mod_timer(&trial_timer, jiffies + (unsigned long)trial * HZ);
+			pr_info("%s set: write \"confirm\" to /proc/wd24adv/control within %u s or it reverts to text\n",
+				m->name, trial);
+		} else {
+			pr_info("%s set: trial=0, mode stays until text or rmmod\n",
+				m->name);
+		}
 	}
 	return err;
 }
@@ -2340,6 +2351,7 @@ static int s6d_fb_mmap_13h(struct vm_area_struct *vma, unsigned long len)
 	s6d_vma = vma;
 	/* 0 is this window, not a bank page. SETWIN did not run. */
 	s6d_st->mapped_base = 0;
+	wd24s6d_thrash_reset(&s6d_st->thrash);
 	return 0;
 }
 
@@ -2370,8 +2382,36 @@ static int s6d_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	vma->vm_private_data = info;
 	s6d_vma = vma;
 	s6d_st->mapped_base = ~0u;
+	/* A new mapping starts with no PTEs. Switch history from the
+	 * previous client must not latch the first banks of this one.
+	 * Alternation inside this mapping still latches.
+	 */
+	wd24s6d_thrash_reset(&s6d_st->thrash);
 	hw_rel();
 	return 0;
+}
+
+/* Linux 6.18 fb_chrdev warns and returns -EINVAL when these hooks are
+ * absent. This framebuffer is mmap-only, so read and write are -ENODEV.
+ */
+static ssize_t s6d_fb_read(struct fb_info *info, char __user *buf,
+			   size_t count, loff_t *ppos)
+{
+	(void)info;
+	(void)buf;
+	(void)count;
+	(void)ppos;
+	return -ENODEV;
+}
+
+static ssize_t s6d_fb_write(struct fb_info *info, const char __user *buf,
+			    size_t count, loff_t *ppos)
+{
+	(void)info;
+	(void)buf;
+	(void)count;
+	(void)ppos;
+	return -ENODEV;
 }
 
 static void s6d_cmap_out(void *p, u8 v, u16 port)
@@ -2449,13 +2489,21 @@ static void s6d_cmap_apply(struct fb_info *info, struct wd24_cmap_fault f)
 /* Caller holds info->lock and hw_lock. A matching read publishes <<10.
  * The read writes 3C6=FFh and 3C7=00 before the compare. It does not
  * write 3C9. A mismatch latches failed and does not free the cache.
-  * busy is the caller's job, after this returns 0.
-  */
+ * busy is the caller's job, after this returns 0.
+ *
+ * The first open compares the load snapshot and expands that snapshot
+ * into the cache. Close leaves published set, and FBIOPUTCMAP changes
+ * colour RAM without touching the snapshot. A later open therefore
+ * compares the published cache and leaves that cache in place. Expanding
+ * the snapshot over it would drop the colours the previous client wrote,
+ * and comparing the snapshot would return -EIO after a successful PUT.
+ */
 static int s6d_cmap_publish(struct fb_info *info)
 {
 	u8 live_dac[768];
 	struct wd24_cmap_fault f;
 	int err;
+	int have_rgb;
 
 	BUILD_BUG_ON(EPERM != 1 || EIO != 5 || EBUSY != 16 ||
 		     ENODEV != 19 || EINVAL != 22);
@@ -2468,6 +2516,18 @@ static int s6d_cmap_publish(struct fb_info *info)
 	if (err || !hw || !hw->io || !hw->be->dac_read)
 		return err ? err : -ENODEV;
 	hw->be->dac_read(hw, 0xff, live_dac);
+	have_rgb = info->cmap.red && info->cmap.green && info->cmap.blue;
+	if (s6d_cmap_published) {
+		if (!wd24_cmap_publish_reopen(1, info->cmap.len, have_rgb))
+			return -ENODEV;
+		if (wd24_dac_diff_cache(live_dac, info->cmap.red,
+					info->cmap.green, info->cmap.blue)) {
+			f = wd24_cmap_read_mismatch();
+			s6d_cmap_apply(info, f);
+			return f.err;
+		}
+		return 0;
+	}
 	if (wd24_dac_diff6(live_dac, hw->cmap)) {
 		f = wd24_cmap_read_mismatch();
 		s6d_cmap_apply(info, f);
@@ -2647,22 +2707,22 @@ static int s6d_fb_release(struct fb_info *info, int user)
 		 * Leave that to the trial / rmmod text restore.
 		 *
 		 * drop_maps sets stopping so a fault cannot land during
-		 * the unmap. The 13h session stays armed, so the next
-		 * open must be allowed. Leaving stopping set, or leaving
-		 * the colormap frozen, returns -ENODEV (-19) on that open.
-		 * 640x480 still ends the banking session and stays frozen.
+		 * the unmap. The session stays armed, so the next open
+		 * must be allowed. Leaving stopping set, or leaving the
+		 * colormap frozen, returns -ENODEV (-19) on that open.
+		 * A second open while this fd is still open stays -EBUSY.
 		 */
-		if (s6d_13h && s6d_armed && s6d_st && s6d_st->active) {
+		if (s6d_armed && s6d_st && s6d_st->active) {
 			s6d_st->stopping = false;
 			s6d_cmap_frozen = false;
+			s6d_st->mapped_base = ~0u;
+			wd24s6d_thrash_reset(&s6d_st->thrash);
 		}
 		hw_rel();
-		if (!s6d_13h && !READ_ONCE(wd24_exiting))
-			schedule_work(&s6d_release_work);
 		return 0;
 	}
 	s6d_busy = false;
-	if (s6d_13h && s6d_armed && s6d_st && s6d_st->active)
+	if (s6d_armed && s6d_st && s6d_st->active)
 		s6d_cmap_frozen = false;
 	hw_rel();
 	return 0;
@@ -3432,6 +3492,12 @@ static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
 	if (cmd == WD24S6D_IOC_FLIP) {
 		struct wd24s6d_flip fr;
 
+		/* 640x480 has no page flip. Refuse before touching the
+		 * userspace pointer: fbtest passes arg 0 and expects -ENODEV,
+		 * not the -EFAULT that copy_from_user returns for that pointer.
+		 */
+		if (!s6d_13h)
+			return -ENODEV;
 		if (copy_from_user(&fr, (void __user *)arg, sizeof(fr)))
 			return -EFAULT;
 		hw_acq();
@@ -3448,6 +3514,8 @@ static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
 		u32 page;
 		unsigned int i;
 
+		if (!s6d_13h)
+			return -ENODEV;
 		if (copy_from_user(&ag, (void __user *)arg, sizeof(ag)))
 			return -EFAULT;
 		hw_acq();
@@ -3613,7 +3681,12 @@ static int s6d_fb_check_var(struct fb_var_screeninfo *var,
 	if (var->xres != info->var.xres || var->yres != info->var.yres ||
 	    var->bits_per_pixel != info->var.bits_per_pixel)
 		return -EINVAL;
-	*var = info->var;
+	{
+		unsigned int activate = var->activate;
+
+		*var = info->var;
+		wd24_check_var_keep_activate(activate, &var->activate);
+	}
 	return 0;
 }
 
@@ -3712,6 +3785,8 @@ static const struct fb_ops s6d_fbops = {
 	.fb_setcolreg	= s6d_fb_setcolreg,
 	.fb_blank	= s6d_fb_blank,
 	.fb_pan_display	= s6d_fb_pan_display,
+	.fb_read	= s6d_fb_read,
+	.fb_write	= s6d_fb_write,
 	.fb_mmap	= s6d_fb_mmap,
 	.fb_ioctl	= s6d_fb_ioctl,
 	.fb_fillrect	= s6d_fillrect,
@@ -3728,6 +3803,8 @@ static const struct fb_ops s6d_fbops_cmap = {
 	.fb_setcolreg	= s6d_fb_setcolreg,
 	.fb_blank	= s6d_fb_blank,
 	.fb_pan_display	= s6d_fb_pan_display,
+	.fb_read	= s6d_fb_read,
+	.fb_write	= s6d_fb_write,
 	.fb_mmap	= s6d_fb_mmap,
 	.fb_ioctl	= s6d_fb_ioctl,
 	.fb_fillrect	= s6d_fillrect,
@@ -3749,6 +3826,7 @@ static void s6d_free(void)
 		framebuffer_release(s6d_info);
 		s6d_info = NULL;
 	}
+	s6d_pm_unregister();
 	vfree(s6d_st);
 	vfree(s6d_b);
 	vfree(s6d_present_src);
@@ -3757,6 +3835,111 @@ static void s6d_free(void)
 	s6d_b = NULL;
 	s6d_present_src = NULL;
 	s4fb = NULL;
+}
+
+static struct platform_device *s6d_pdev;
+static bool s6d_pm_driver;
+static bool s6d_pm_suspended;
+
+/* Suspend hands the BIOS the text state it saved. No PR19, PR57, or
+ * PR4 bit 5 write: wd24adv never changed those. Resume stays in text.
+ */
+static int wd24_pm_suspend(struct device *dev)
+{
+	(void)dev;
+	if (!hw || hw_dead || !live)
+		return 0;
+	timer_delete_sync(&trial_timer);
+	cancel_work_sync(&trial_work);
+	hw_acq();
+	if (hw && !hw->in_text) {
+		hw_run(OP_TEXT, NULL);
+		console_lock();
+		if (hw->be && hw->be->begin)
+			hw->be->begin(hw);
+		(void)wd24_plan_load(hw);
+		if (hw->be && hw->be->end)
+			hw->be->end(hw);
+		console_unlock();
+		s6d_pm_suspended = true;
+		pr_info("suspend: text mode handed back\n");
+	}
+	hw_rel();
+	return 0;
+}
+
+static int wd24_pm_resume(struct device *dev)
+{
+	(void)dev;
+	if (!s6d_pm_suspended)
+		return 0;
+	s6d_pm_suspended = false;
+	pr_info("resume: staying in text\n");
+	return 0;
+}
+
+static int wd24_pm_freeze(struct device *dev)
+{
+	return wd24_pm_suspend(dev);
+}
+
+static int wd24_pm_thaw(struct device *dev)
+{
+	return wd24_pm_resume(dev);
+}
+
+static int wd24_pm_poweroff(struct device *dev)
+{
+	return wd24_pm_suspend(dev);
+}
+
+static int wd24_pm_restore(struct device *dev)
+{
+	return wd24_pm_resume(dev);
+}
+
+static const struct dev_pm_ops wd24_pm_ops = {
+	.suspend = wd24_pm_suspend,
+	.resume = wd24_pm_resume,
+	.freeze = wd24_pm_freeze,
+	.thaw = wd24_pm_thaw,
+	.poweroff = wd24_pm_poweroff,
+	.restore = wd24_pm_restore,
+};
+
+static struct platform_driver wd24_pdrv = {
+	.driver = {
+		.name = "wd24adv",
+		.pm = pm_sleep_ptr(&wd24_pm_ops),
+	},
+};
+
+static void s6d_pm_register(void)
+{
+	if (s6d_pdev || !live)
+		return;
+	if (platform_driver_register(&wd24_pdrv))
+		return;
+	s6d_pm_driver = true;
+	s6d_pdev = platform_device_register_simple("wd24adv", -1, NULL, 0);
+	if (IS_ERR(s6d_pdev)) {
+		s6d_pdev = NULL;
+		platform_driver_unregister(&wd24_pdrv);
+		s6d_pm_driver = false;
+		pr_warn("no platform device: suspend will not restore text\n");
+	}
+}
+
+static void s6d_pm_unregister(void)
+{
+	if (s6d_pdev) {
+		platform_device_unregister(s6d_pdev);
+		s6d_pdev = NULL;
+	}
+	if (s6d_pm_driver) {
+		platform_driver_unregister(&wd24_pdrv);
+		s6d_pm_driver = false;
+	}
 }
 
 static int s6d_setup(void)
@@ -3783,7 +3966,8 @@ static int s6d_setup(void)
 	memset(s6d_b, 0, sizeof(*s6d_b));
 	wd24s6d_init(s6d_st, s6d_b, s6d_thrash_bound);
 
-	info = framebuffer_alloc(0, NULL);
+	s6d_pm_register();
+	info = framebuffer_alloc(0, s6d_pdev ? &s6d_pdev->dev : NULL);
 	if (!info)
 		return -ENOMEM;
 	s6d_info = info;
@@ -4248,7 +4432,12 @@ static int __init wd24adv_init(void)
 		return -EINVAL;
 	}
 	{
-		struct wd24_load_params lp = {
+		struct wd24_load_params lp;
+
+		if (wd24_cmap_desktop_default(s6d_cmap, s6d, dryrun, live,
+					      s6d_bind, s6d_fbcon))
+			s6d_cmap = 1;
+		lp = (struct wd24_load_params){
 			.dryrun = dryrun, .live = live, .s6d = s6d,
 			.bind = s6d_bind, .fbcon = s6d_fbcon, .cmap = s6d_cmap,
 			.s1 = s1, .s2 = s2, .s3 = s3, .s4 = s4, .s5 = s5,
@@ -4285,8 +4474,8 @@ static int __init wd24adv_init(void)
 		return -EBUSY;
 	}
 	if (live) {
-		if (trial < TRIAL_MIN || trial > TRIAL_MAX) {
-			pr_err("live: trial=%u refused (%u..%u s; it cannot be disabled)\n",
+		if (trial != 0 && (trial < TRIAL_MIN || trial > TRIAL_MAX)) {
+			pr_err("live: trial=%u refused (0 or %u..%u s)\n",
 			       trial, TRIAL_MIN, TRIAL_MAX);
 			return -EINVAL;
 		}
