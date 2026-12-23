@@ -200,7 +200,7 @@ compile_tool() {
 			cc=gcc
 		fi
 	fi
-	cflags="-O2 -Wall -I$ROOT/modules/wd24adv"
+	cflags="-O2 -Wall -I$ROOT/modules/wd24adv -I$ROOT/tools/libwd24"
 	# Prefer a 32-bit i486 binary. Static if the host has the libs.
 	if $cc -m32 -march=i486 -static -o "$dst" $cflags "$src" "$@" 2>/tmp/wd24-tcz-cc.err; then
 		:
@@ -216,18 +216,56 @@ compile_tool() {
 	fi
 }
 
+compile_lib() {
+	src=$1
+	dst=$2
+	cc=${CC:-}
+	if [ -z "$cc" ]; then
+		if command -v gcc-14 >/dev/null 2>&1; then
+			cc=gcc-14
+		else
+			cc=gcc
+		fi
+	fi
+	cflags="-O2 -Wall -I$ROOT/modules/wd24adv -I$ROOT/tools/libwd24"
+	tmpd=$(mktemp -d)
+	o="$tmpd/$(basename "$src" .c).o"
+	if $cc -m32 -march=i486 -c -o "$o" $cflags "$src" 2>/tmp/wd24-tcz-cc.err; then
+		:
+	elif $cc -c -o "$o" $cflags "$src" 2>/tmp/wd24-tcz-cc.err; then
+		log "lib $(basename "$dst"): host compiler (not an i486 archive)"
+	else
+		rm -rf "$tmpd"
+		die "failed to compile $src ($(cat /tmp/wd24-tcz-cc.err))"
+	fi
+	ar rcs "$dst" "$o"
+	rm -rf "$tmpd"
+}
+
 stage_libwd24() {
 	stage=$1
+	bindir=$2
 	found=0
-	for d in \
-		"$ROOT/libwd24" \
-		"$ROOT/tools/libwd24" \
-		"$ROOT/modules/wd24adv/libwd24"
-	do
+	srcdir="$ROOT/tools/libwd24"
+	if [ -f "$srcdir/wd24.h" ] && [ -f "$srcdir/wd24.c" ]; then
+		forbid_wd90 "$srcdir"
+		mkdir -p "$stage/usr/local/lib" "$stage/usr/local/include/libwd24"
+		cp "$srcdir/wd24.h" "$stage/usr/local/include/libwd24/wd24.h"
+		chmod 644 "$stage/usr/local/include/libwd24/wd24.h"
+		compile_lib "$srcdir/wd24.c" "$stage/usr/local/lib/libwd24.a"
+		chmod 644 "$stage/usr/local/lib/libwd24.a"
+		found=1
+		if [ -n "$bindir" ] && [ -f "$srcdir/wd24_partial.c" ]; then
+			compile_tool "$srcdir/wd24_partial.c" "$bindir/wd24-partial" \
+				"$srcdir/wd24.c"
+			chmod 755 "$bindir/wd24-partial"
+		fi
+		log "staged libwd24 (header + static lib)"
+	fi
+	for d in "$ROOT/libwd24" "$ROOT/modules/wd24adv/libwd24"; do
 		[ -d "$d" ] || continue
 		forbid_wd90 "$d"
 		mkdir -p "$stage/usr/local/lib" "$stage/usr/local/include/libwd24"
-		# Copy public headers and libraries only.
 		if find "$d" -maxdepth 1 -name '*.h' | grep -q .; then
 			cp "$d"/*.h "$stage/usr/local/include/libwd24/"
 		fi
@@ -236,17 +274,8 @@ stage_libwd24() {
 		fi
 		found=1
 	done
-	for f in "$ROOT"/libwd24.a "$ROOT"/libwd24.so \
-		"$ROOT"/tools/libwd24.a "$ROOT"/tools/libwd24.so
-	do
-		[ -e "$f" ] || continue
-		forbid_wd90 "$f"
-		mkdir -p "$stage/usr/local/lib"
-		cp "$f" "$stage/usr/local/lib/"
-		found=1
-	done
-	if [ "$found" = 1 ]; then
-		log "staged libwd24"
+	if [ "$found" = 0 ]; then
+		log "libwd24 not present; tools tcz has validation binaries only"
 	fi
 }
 
@@ -350,7 +379,7 @@ exec /bin/sh "$SHARE/probe.sh" "$@"
 EOF
 	chmod 755 "$bindir/wd24-validate" "$bindir/wd24-probe-run"
 
-	stage_libwd24 "$stage"
+	stage_libwd24 "$stage" "$bindir"
 
 	inst="$instdir/$name"
 	cat > "$inst" << 'EOF'

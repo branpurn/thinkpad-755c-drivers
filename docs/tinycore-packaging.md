@@ -41,7 +41,7 @@ Output directory: `packaging/tcz/out/`.
 | `wd24adv-<kver>.tcz.info` | Tiny Core metadata (Title, Description, Version, Author, Original-site, Copying-policy, Size, Extension_by, Tags, Comments, Change-log, Current) |
 | `wd24adv-<kver>.tcz.list` | sorted file list, paths start with `/` |
 | `wd24adv-<kver>.tcz.md5.txt` | `md5sum` of the archive |
-| `wd24adv-tools.tcz` (+ `.dep` `.info` `.list` `.md5.txt`) | validation/userland tools; `libwd24` if that tree is present |
+| `wd24adv-tools.tcz` (+ `.dep` `.info` `.list` `.md5.txt`) | validation/userland tools; `libwd24` header + `libwd24.a` (and `wd24-partial` when `tools/libwd24` is present) |
 
 The module extension's `/usr/local/tce.installed/wd24adv-<kver>` hook
 runs `depmod -a` (and `depmod -a -b /usr/local` when the packaged
@@ -137,7 +137,9 @@ ls /sys/module/wd24adv        # should be absent until insmod/modprobe
 ```
 
 Tools land in `/usr/local/bin` (`wd24-probe`, `wd24-run`,
-`wd24-validate`) and `/usr/local/share/wd24adv/`.
+`wd24-validate`, and `wd24-partial` when `tools/libwd24` is present)
+and `/usr/local/share/wd24adv/`. `libwd24` is `/usr/local/lib/libwd24.a`
+plus `/usr/local/include/libwd24/wd24.h`.
 
 ## Clean rollback
 

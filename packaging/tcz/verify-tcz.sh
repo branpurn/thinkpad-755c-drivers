@@ -259,6 +259,15 @@ check_tools_tcz() {
 	else
 		ok
 	fi
+	# When tools/libwd24 is in the tree, the archive must ship it.
+	if [ -f "$HERE/../../tools/libwd24/wd24.h" ]; then
+		if grep -q '/usr/local/lib/libwd24.a' "$list" \
+			&& grep -q '/usr/local/include/libwd24/wd24.h' "$list"; then
+			ok
+		else
+			bad "wd24adv-tools.tcz missing libwd24 header or static lib"
+		fi
+	fi
 }
 
 check_one() {

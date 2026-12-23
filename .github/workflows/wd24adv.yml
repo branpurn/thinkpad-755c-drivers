@@ -43,6 +43,9 @@ jobs:
       - name: build wd24adv
         run: |
           set -eu
+          # modules_prepare does not emit Module.symvers. Seed the floppy
+          # export allowlist so modpost still rejects unknown imports.
+          KBUILD_DIR="$KDIR" sh packaging/tcz/prepare-i486-kbuild.sh seed-symvers
           make -C "$KDIR" ARCH=i386 M="$GITHUB_WORKSPACE/modules/wd24adv" CC=gcc-14 -j"$(nproc)" modules
           if nm -u modules/wd24adv/wd24adv.ko | grep -q __kmalloc_large_noprof; then
             echo "module imports __kmalloc_large_noprof"

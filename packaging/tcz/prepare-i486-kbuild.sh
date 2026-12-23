@@ -195,7 +195,12 @@ cmd=${1:-prepare}
 case "$cmd" in
 prepare) prepare ;;
 compile) compile ;;
+seed-symvers)
+	mkdir -p "$KBUILD_DIR"
+	ensure_symvers
+	log "Module.symvers $(wc -l < "$KBUILD_DIR/Module.symvers") symbols"
+	;;
 *)
-	die "usage: $0 prepare|compile"
+	die "usage: $0 prepare|compile|seed-symvers"
 	;;
 esac
