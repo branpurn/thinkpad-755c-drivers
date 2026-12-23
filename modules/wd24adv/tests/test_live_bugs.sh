@@ -27,6 +27,11 @@ if printf '%s\n' "$pub" | grep -q 'wd24_dac_diff_cache'; then ok; else bad "reop
 if printf '%s\n' "$pub" | grep -q 'u8 expect\[768\]'; then bad "publish frame too large"; else ok; fi
 if printf '%s\n' "$pub" | grep -q 'wd24_dac_diff6(live_dac, hw->cmap)'; then ok; else bad "first open matches snapshot"; fi
 
+if grep -q '.fb_read	= s6d_fb_read' "$MAIN"; then ok; else bad "fb_read stub"; fi
+if grep -q '.fb_write	= s6d_fb_write' "$MAIN"; then ok; else bad "fb_write stub"; fi
+flip=$(sed -n '/if (cmd == WD24S6D_IOC_FLIP)/,/if (cmd == WD24S6D_IOC_PAGE_AGE)/p' "$MAIN")
+if printf '%s\n' "$flip" | grep -q 'if (!s6d_13h)'; then ok; else bad "FLIP mode before copy"; fi
+
 if grep -q 'a->frame - a->seen\[page\] + 1u' "$AGE"; then ok; else bad "age 3"; fi
 if grep -q 'dmg\[2\]' "$PART"; then ok; else bad "erase damage"; fi
 
