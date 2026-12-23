@@ -1,0 +1,24 @@
+# Force a 32-bit i486 Kconfig when preparing ARCH=x86 on a 64-bit host.
+# tinyconfig on x86_64 defaults to CONFIG_64BIT=y; this fragment flips it.
+# CONFIG_64BIT is not set
+CONFIG_X86_32=y
+CONFIG_M486=y
+# CONFIG_MK8 is not set
+# CONFIG_MPENTIUM4 is not set
+# CONFIG_GENERIC_CPU is not set
+# CONFIG_X86_64 is not set
+CONFIG_MODULES=y
+CONFIG_MODULE_UNLOAD=y
+# CONFIG_MODVERSIONS is not set
+# CONFIG_MODULE_COMPRESS is not set
+# CONFIG_STACKPROTECTOR is not set
+CONFIG_FRAME_WARN=1280
+CONFIG_FB=y
+CONFIG_FB_DEVICE=y
+CONFIG_VGA_CONSOLE=y
+CONFIG_VT=y
+CONFIG_VT_CONSOLE=y
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y
+CONFIG_PRINTK=y
+# CONFIG_SLUB_TINY is not set
