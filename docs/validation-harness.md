@@ -73,8 +73,10 @@ Do not treat the VM as the panel. On the 755C, with the module loaded:
 sh tools/wd24-validate/validate.sh
 ```
 
-That path needs `/dev/fb0`, and it needs its own `insmod`. A second
-open after Doom returns `-ENODEV` (`-19`). rmmod, then run Doom.
+That path needs `/dev/fb0`. A 13h close leaves the session armed, so a
+later open in the same load is allowed. Buffer age is
+`docs/buffer-age.md`. Port `0x3DA` is read with `ioperm` and `inb`.
+tc755x has no `/dev/port`.
 Page patterns, the five cards (drawn, read back, held 2 seconds) and
 the strobe (three pages, 35 retraces each, read back) use
 `WD24S6D_IOC_FLIP` and a `3DA` bit 3 low-to-high sample. No sample
