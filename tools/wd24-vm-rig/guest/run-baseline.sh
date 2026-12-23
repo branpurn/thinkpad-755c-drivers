@@ -20,9 +20,9 @@ dmesg | grep wd24adv || true
 rmmod wd24adv 2>/dev/null || true
 
 echo WD24-LIVE-640
-# Desktop P0: trial=0, s6d_bind=0. Cmap publishes by default on this load.
-# de8ce1d still has a later `trial < 5` refuse in wd24adv_main.c; if that
-# fires, fall back to trial=600 so the rest of the proof can run.
+# Desktop P0: trial=0, s6d_bind=0. d4aec57 accepts trial=0 on the
+# live load path. Fallback stays only so a leftover refuse cannot
+# abort the rest of the proof.
 "$LOAD" /wd24/wd24adv.ko dryrun=0 live=1 mode=640x480-8 trial=0 s6d=1 \
 	s6d_fbcon=1 s6d_bind=0
 rc640=$?
@@ -53,6 +53,7 @@ if [ -x /wd24/desktop_scan ]; then
 fi
 if [ -x /wd24/wd24_fbtest ]; then
 	echo WD24-FBTEST
+	# Live backend is --device (this binary has no --live flag).
 	/wd24/wd24_fbtest --device /dev/fb0 --cmap || echo WD24-FBTEST-RC=$?
 fi
 if [ -x /wd24/poll3da ]; then
@@ -120,13 +121,31 @@ for b in /wd24/wd24x-doom /wd24/wd24x-doom.s; do
 		break
 	fi
 done
+# Optional read-only IDE/CF image (host -drive if=ide). The WAD
+# stays on the disk so the 36 MiB guest does not hold 28 MiB in RAM.
+if [ ! -d /mnt/wad ]; then
+	mkdir -p /mnt/wad
+fi
+for d in /dev/sda1 /dev/sda /dev/hda1 /dev/hda /dev/hdb1 /dev/hdb; do
+	if [ -b "$d" ]; then
+		echo WD24-WAD-DISK $d
+		mount -o ro "$d" /mnt/wad 2>/dev/null || \
+			mount -t ext2 -o ro "$d" /mnt/wad 2>/dev/null || \
+			mount -t vfat -o ro "$d" /mnt/wad 2>/dev/null || true
+		break
+	fi
+done
 WAD=
-for w in /wd24/freedoom1.wad /wd24/freedoom.wad; do
+for w in /mnt/wad/freedoom1.wad /mnt/wad/freedoom.wad \
+	/wd24/freedoom1.wad /wd24/freedoom.wad; do
 	if [ -f "$w" ]; then
 		WAD=$w
 		break
 	fi
 done
+if [ -n "$WAD" ]; then
+	echo WD24-WAD $WAD
+fi
 
 run_doom() {
 	flip=$1

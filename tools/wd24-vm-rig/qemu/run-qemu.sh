@@ -36,10 +36,15 @@ if [ -n "$DATADIR" ]; then
 fi
 # -vga none: isapc would otherwise add isa-vga, which is not this chip.
 # No -no-shutdown: guest poweroff must exit QEMU so the capture dir is complete.
-# shellcheck disable=SC2086
 MEM=${WD24X_MEM:-36}
+DRIVE_ARGS=
+if [ -n "${WD24X_IWAD_IMG:-}" ] && [ -f "$WD24X_IWAD_IMG" ]; then
+	# Read-only ISA IDE so Freedoom stays off the 36 MiB RAM disk.
+	DRIVE_ARGS="-device isa-ide -drive file=$WD24X_IWAD_IMG,format=raw,if=none,id=wad,readonly=on -device ide-hd,drive=wad"
+fi
+# shellcheck disable=SC2086
 exec "$QEMU" -machine isapc -cpu 486 -m "$MEM" -accel tcg \
-	$ICOUNT_ARGS $L_ARGS \
+	$ICOUNT_ARGS $L_ARGS $DRIVE_ARGS \
 	-vga none -device wd90c24,vgamem_mb=1,capture-dir="$CAPTURE",capture-max="${WD24X_CAPTURE_MAX:-400}" \
 	-kernel "$KERNEL" -initrd "$INITRD" \
 	-append "$APPEND" \

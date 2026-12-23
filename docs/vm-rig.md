@@ -65,11 +65,11 @@ Pins: `tools/wd24-vm-rig/qemu/pins.env`. Freedoom 0.13.0 is fetched as a
 legal IWAD and is omitted from the 36 MiB guest unless
 `WD24X_INCLUDE_IWAD=1`. Copyrighted Doom WADs are not fetched or committed.
 
-## Live run against de8ce1d (this VM)
+## Live run against d4aec57 (this VM)
 
 Guest: `qemu-system-i386 -M isapc -cpu 486 -m 36 -accel tcg` with device
 `wd90c24`. Kernel `6.18.57-wd24vm` `CONFIG_M486`. Module vermagic
-`6.18.57-wd24vm mod_unload 486`. Driver is `de8ce1d` (`wd24adv.ko` rebuilt
+`6.18.57-wd24vm mod_unload 486`. Driver is `d4aec57` (`wd24adv.ko` rebuilt
 out of tree; this tree does not edit `modules/wd24adv/`). 330 captured
 fields.
 
@@ -78,28 +78,30 @@ fields.
 | host `test_model` | PASS | packed8 + PR1 split + `field_millihz=70086` |
 | host `test_analyze` | PASS | desktop classifier + magenta fixture |
 | `wd24adv.ko` i486 build | PASS | no compile or modpost errors against 6.18.57-wd24vm |
-| `trial=0` 640×480 load | **FAIL** | leftover `trial < TRIAL_MIN` in `wd24adv_main.c:4413` after `wd24adv_dac_entry.h` accepts 0. Exact: `live: trial=0 refused (5..600 s; it cannot be disabled)`. Fallback `trial=600` loaded. |
-| 640×480 Mode load | PASS | mismatches 0; `/proc/wd24adv` plan PASSes including `640x480-8 end state = live wd90c24fb values` |
+| `trial=0` 640×480 load | PASS | `640x480-8 set: trial=0, mode stays until text or rmmod`; `WD24-LIVE-640-RC=0` |
+| 640×480 Mode load | PASS | mismatches 0 |
 | `FB_ACTIVATE_TEST` | PASS | `activate_test rc=0 errno=0 activate_out=2` |
 | `FBIOPUTCMAP` | PASS | `cmap_put=0`; capture shows remapped teal split + magenta marker |
 | 64 KiB mmap scan | PASS | `banks=5 bytes=307200 bad=0 sigbus=0` |
-| second `/dev/fb0` while mapped | PASS (busy) | `open2_while_mapped fd=-1 errno=16` (`EBUSY`, not `-ENODEV`) |
-| reopen `/dev/fb0` after close | **FAIL** | `open3_after_close fd=-1 errno=19` (`-ENODEV`). `wd24_fbtest` then also `-19`. de8ce1d unfreezes 13h only. |
+| second `/dev/fb0` while mapped | PASS | `open2_while_mapped fd=-1 errno=16` (`EBUSY`) |
+| reopen `/dev/fb0` after close | **FAIL** | `open3_after_close fd=-1 errno=5` (`S6d: fb open failed -5`). Session is no longer frozen at close; the next open's `s6d_cmap_publish` returns `-EIO`. |
+| `wd24_fbtest --device /dev/fb0 --cmap` | **FAIL** | `open /dev/fb0 failed (-19)` after that `-EIO` |
 | `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
 | PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
 | PARTIAL fake 3-page | PASS | `frames=16 stale=0` |
-| PARTIAL device 3-page | **FAIL** | `frames=16 stale=11 age=1`. `WD24S6D_IOC_PAGE_AGE` ran; QEMU still showed a white trail. |
-| VAL page0/1/2 + markers | PASS | `cr0c=00/40/80 pr0a=10/20/00 edges=1 sum=0`; `cards=5 readback=0` |
+| PARTIAL device 3-page | PASS | `frames=16 stale=0 age=3 supported=1`. Capture is a single white box, no trail. |
+| VAL page0/1/2 + markers | PASS | `cr0c=00/40/80 pr0a=10/20/00`; `cards=5 readback=0` |
 | VAL strobe | PASS | `holds=6 fields=210 readback=0` |
 | FLIP=1 sprite fixture | PASS | 8 flips, `cr0c` 40/80/00 |
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
 | sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** over 330 fields |
 | rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
-| Freedoom / `wd24x-doom` | SKIP | 28 MiB IWAD omitted from the 36 MiB guest |
+| Freedoom / `wd24x-doom` | SKIP | tiny i486 kernel has no ATA/FAT; 28 MiB IWAD is not in the 36 MiB RAM disk |
 
-Driver bugs for PR #14 (this rig did not patch them): (1) `trial=0` still
-refused at `wd24adv_main.c:4413`; (2) 640×480 mapped close stays frozen
-(`-ENODEV`); (3) live `wd24-partial` reports `stale=11` with `age=1`.
+d4aec57 closed two of the three live-rig bugs (`trial=0`, 3-page `stale=0`).
+The 640×480 mapped reopen is still red on this QEMU: first reopen `-EIO`
+(`s6d_cmap_publish`), then `-ENODEV`. Left for PR #14; this rig did not
+patch `modules/wd24adv/`.
 
 See-through / glass sprites did not reproduce on this QEMU model in either
 flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels
