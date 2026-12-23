@@ -136,18 +136,32 @@ $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$ROOT/tools/libwd24" \
 	"$ROOT/tools/libwd24/wd24.c"
 
 # Optional wd24_fbtest from a sibling branch, never committed here.
+# Live proof uses origin/cursor/wd24-fbtest-desktop-pm-1e9e (ba39d95):
+# volatile stores at the 64 KiB bank boundary so gcc -O2 does not
+# merge p[0xffff]/p[0x10000] into one unaligned 16-bit write.
+# guest/wd24_fbtest-present-mapped.patch then fills a LETTER2X/DIRECT
+# PRESENT so wd24_blit_allow does not -EINVAL before the mapped -EBUSY.
 FBTEST_SRC=${WD24X_FBTEST_SRC:-}
 if [ -z "$FBTEST_SRC" ] && [ -d /tmp/wd24-fbtest/tools/wd24-fbtest ]; then
 	FBTEST_SRC=/tmp/wd24-fbtest/tools/wd24-fbtest
 fi
 if [ -n "$FBTEST_SRC" ] && [ -f "$FBTEST_SRC/wd24_fbtest.c" ]; then
-	if $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$FBTEST_SRC" \
+	FBTEST_BUILD=$BUILD/fbtest-src
+	rm -rf "$FBTEST_BUILD"
+	mkdir -p "$FBTEST_BUILD"
+	cp -a "$FBTEST_SRC"/. "$FBTEST_BUILD"/
+	if [ -f "$HERE/guest/wd24_fbtest-present-mapped.patch" ]; then
+		patch -d "$FBTEST_BUILD" -p1 --forward --reject-file=/dev/null \
+			< "$HERE/guest/wd24_fbtest-present-mapped.patch" \
+			|| true
+	fi
+	if $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$FBTEST_BUILD" \
 		-I"$ROOT/modules/wd24adv" \
 		-o "$BUILD/wd24_fbtest" \
-		"$FBTEST_SRC/wd24_fbtest.c" \
-		"$FBTEST_SRC/wd24_fb_live.c" \
-		"$FBTEST_SRC/wd24_fb_cases.c" \
-		"$FBTEST_SRC/wd24_fb_mock.c" 2>"$BUILD/wd24_fbtest.err"; then
+		"$FBTEST_BUILD/wd24_fbtest.c" \
+		"$FBTEST_BUILD/wd24_fb_live.c" \
+		"$FBTEST_BUILD/wd24_fb_cases.c" \
+		"$FBTEST_BUILD/wd24_fb_mock.c" 2>"$BUILD/wd24_fbtest.err"; then
 		echo "wd24_fbtest: built from $FBTEST_SRC"
 	else
 		echo "wd24_fbtest: skip (compile failed)" >&2

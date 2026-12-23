@@ -71,9 +71,13 @@ Guest: `qemu-system-i386 -M isapc -cpu 486 -m 36 -accel tcg` with device
 `wd90c24`. Kernel `6.18.57-wd24vm` `CONFIG_M486`. Module vermagic
 `6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b` (`wd24adv.ko` rebuilt
 out of tree with stock `Kbuild` `-Werror=frame-larger-than=1280`; this tree
-does not edit `modules/wd24adv/`). 331 captured fields.
+does not edit `modules/wd24adv/`). Guest `wd24_fbtest` is PR #16
+`ba39d95` (`paint_ok` volatile stores at the 64 KiB bank edge) plus
+`guest/wd24_fbtest-present-mapped.patch` so PRESENT while mapped is a
+valid LETTER2X blit and hits `-EBUSY` instead of `wd24_blit_allow`
+`-EINVAL`. 331 captured fields.
 
-**21 PASS / 1 FAIL / 1 SKIP** (22 checks)
+**21 PASS / 0 FAIL / 1 SKIP** (22 checks)
 
 | check | result | measured |
 | --- | --- | --- |
@@ -87,7 +91,7 @@ does not edit `modules/wd24adv/`). 331 captured fields.
 | 64 KiB mmap scan | PASS | `banks=5 bytes=307200 bad=0 sigbus=0` |
 | second `/dev/fb0` while mapped | PASS | `open2_while_mapped fd=-1 errno=16` (`EBUSY`) |
 | reopen `/dev/fb0` after close | PASS | `open3_after_close fd=3 errno=0` |
-| `wd24_fbtest --device /dev/fb0 --cmap` | **FAIL** | `wd24_fbtest live: 58 passed, 2 failed, 5 skipped`; `WD24-FBTEST-RC=1` |
+| `wd24_fbtest --device /dev/fb0 --cmap` | PASS | `wd24_fbtest live: 60 passed, 0 failed, 5 skipped` |
 | `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
 | PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
 | PARTIAL fake 3-page | PASS | `frames=16 stale=0` |
@@ -102,15 +106,12 @@ does not edit `modules/wd24adv/`). 331 captured fields.
 
 04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
 cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
-`copy_from_user`, and reopen stays `errno=0`. The two remaining
-`wd24_fbtest` FAILs are a 640×480 banked mmap paint at offset `0x10000`
-(`S6d: fault off=10000: -5`) and `PRESENT while mapped` after that
-latch. This rig did not patch `modules/wd24adv/`.
+`copy_from_user`, and reopen stays `errno=0`. `ba39d95` volatile
+`movb` stores keep the 64 KiB bank-edge paint from store-merging;
+PRESENT while mapped returns `-EBUSY` once the request passes
+`wd24_blit_allow`. This rig did not patch `modules/wd24adv/`.
 
-`wd24_fbtest live: 58 passed, 2 failed, 5 skipped`
-
-1. `FAIL mmap write/readback`
-2. `FAIL PRESENT while mapped`
+`wd24_fbtest live: 60 passed, 0 failed, 5 skipped`
 
 See-through / glass sprites did not reproduce on this QEMU model in either
 flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels
