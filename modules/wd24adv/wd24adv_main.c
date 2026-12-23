@@ -2472,7 +2472,6 @@ static void s6d_cmap_apply(struct fb_info *info, struct wd24_cmap_fault f)
 static int s6d_cmap_publish(struct fb_info *info)
 {
 	u8 live_dac[768];
-	u8 expect[768];
 	struct wd24_cmap_fault f;
 	int err;
 	int have_rgb;
@@ -2492,9 +2491,8 @@ static int s6d_cmap_publish(struct fb_info *info)
 	if (s6d_cmap_published) {
 		if (!wd24_cmap_publish_reopen(1, info->cmap.len, have_rgb))
 			return -ENODEV;
-		wd24_dac_pack_cache(info->cmap.red, info->cmap.green,
-				    info->cmap.blue, expect);
-		if (wd24_dac_diff6(live_dac, expect)) {
+		if (wd24_dac_diff_cache(live_dac, info->cmap.red,
+					info->cmap.green, info->cmap.blue)) {
 			f = wd24_cmap_read_mismatch();
 			s6d_cmap_apply(info, f);
 			return f.err;

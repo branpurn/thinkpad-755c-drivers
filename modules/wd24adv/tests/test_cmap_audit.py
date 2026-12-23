@@ -69,8 +69,9 @@ need("s6d_cmap_published =" not in stop, "stop clears published")
 need("wd24_restore_cmap" not in stop, "stop restores")
 need("dac_read" in pub and "dac_write" not in pub, "publish is a read")
 need("wd24_restore_cmap" not in pub, "publish restores")
-need("wd24_dac_pack_cache" in pub and "s6d_cmap_published" in pub,
+need("wd24_dac_diff_cache" in pub and "s6d_cmap_published" in pub,
      "reopen compares the published cache")
+need("u8 expect[768]" not in pub, "publish stays inside the frame limit")
 need("wd24_dac_diff6(live_dac, hw->cmap)" in pub, "first open compares the snapshot")
 need("s6d_cmap_publish" in opn, "open publishes")
 need("dac_write" not in opn and "wd24_restore_cmap" not in opn, "open writes colour")

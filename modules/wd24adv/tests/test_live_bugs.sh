@@ -23,7 +23,8 @@ else
 fi
 if printf '%s\n' "$rel" | grep -q 's6d_cmap_frozen = false'; then ok; else bad "reopen unfreezes"; fi
 pub=$(sed -n '/static int s6d_cmap_publish(/,/^}/p' "$MAIN")
-if printf '%s\n' "$pub" | grep -q 'wd24_dac_pack_cache'; then ok; else bad "reopen matches published cache"; fi
+if printf '%s\n' "$pub" | grep -q 'wd24_dac_diff_cache'; then ok; else bad "reopen matches published cache"; fi
+if printf '%s\n' "$pub" | grep -q 'u8 expect\[768\]'; then bad "publish frame too large"; else ok; fi
 if printf '%s\n' "$pub" | grep -q 'wd24_dac_diff6(live_dac, hw->cmap)'; then ok; else bad "first open matches snapshot"; fi
 
 if grep -q 'a->frame - a->seen\[page\] + 1u' "$AGE"; then ok; else bad "age 3"; fi
