@@ -181,8 +181,8 @@ planes, DAC, relock, screen on. `wd_restore_panel` is omitted: no panel
 register is ever changed.
 
 **Trial.** Every successful mode set starts a delayed work (`trial` s).
-Unless `confirm` arrives first it runs the restore. It cannot be disabled
-(0 is refused). rmmod cancels it and always restores.
+Unless `confirm` arrives first it runs the restore. `trial=0` leaves the
+mode up until text or rmmod. rmmod cancels the timer and always restores.
 
 **Locking.** Every operation runs under a module mutex and
 `console_lock()`, so vgacon does not run concurrently with a plan.

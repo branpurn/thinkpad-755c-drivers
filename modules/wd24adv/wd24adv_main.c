@@ -2655,22 +2655,20 @@ static int s6d_fb_release(struct fb_info *info, int user)
 		 * Leave that to the trial / rmmod text restore.
 		 *
 		 * drop_maps sets stopping so a fault cannot land during
-		 * the unmap. The 13h session stays armed, so the next
-		 * open must be allowed. Leaving stopping set, or leaving
-		 * the colormap frozen, returns -ENODEV (-19) on that open.
-		 * 640x480 still ends the banking session and stays frozen.
+		 * the unmap. The session stays armed, so the next open
+		 * must be allowed. Leaving stopping set, or leaving the
+		 * colormap frozen, returns -ENODEV (-19) on that open.
+		 * A second open while this fd is still open stays -EBUSY.
 		 */
-		if (s6d_13h && s6d_armed && s6d_st && s6d_st->active) {
+		if (s6d_armed && s6d_st && s6d_st->active) {
 			s6d_st->stopping = false;
 			s6d_cmap_frozen = false;
 		}
 		hw_rel();
-		if (!s6d_13h && !READ_ONCE(wd24_exiting))
-			schedule_work(&s6d_release_work);
 		return 0;
 	}
 	s6d_busy = false;
-	if (s6d_13h && s6d_armed && s6d_st && s6d_st->active)
+	if (s6d_armed && s6d_st && s6d_st->active)
 		s6d_cmap_frozen = false;
 	hw_rel();
 	return 0;
@@ -4410,8 +4408,8 @@ static int __init wd24adv_init(void)
 		return -EBUSY;
 	}
 	if (live) {
-		if (trial < TRIAL_MIN || trial > TRIAL_MAX) {
-			pr_err("live: trial=%u refused (%u..%u s; it cannot be disabled)\n",
+		if (trial != 0 && (trial < TRIAL_MIN || trial > TRIAL_MAX)) {
+			pr_err("live: trial=%u refused (0 or %u..%u s)\n",
 			       trial, TRIAL_MIN, TRIAL_MAX);
 			return -EINVAL;
 		}

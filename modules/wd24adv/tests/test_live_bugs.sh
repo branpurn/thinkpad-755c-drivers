@@ -1,0 +1,30 @@
+#!/bin/sh
+# The three live-rig failures: trial=0 load, 640x480 reopen, 3-page age.
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd)
+MAIN=$ROOT/modules/wd24adv/wd24adv_main.c
+AGE=$ROOT/modules/wd24adv/wd24adv_age.h
+PART=$ROOT/tools/libwd24/wd24_partial.c
+fail=0
+pass=0
+ok() { pass=$((pass + 1)); }
+bad() { fail=$((fail + 1)); echo "FAIL $1"; }
+
+if grep -q 'trial != 0 && (trial < TRIAL_MIN' "$MAIN"; then ok; else bad "trial=0 load"; fi
+if grep -q 'trial=0 refused' "$MAIN"; then bad "trial=0 still refused"; else ok; fi
+if grep -q 'if (trial < TRIAL_MIN' "$MAIN"; then bad "old trial gate"; else ok; fi
+
+rel=$(sed -n '/static int s6d_fb_release(/,/^}/p' "$MAIN")
+if printf '%s\n' "$rel" | grep -q 's6d_st->stopping = false'; then ok; else bad "reopen clears stopping"; fi
+if printf '%s\n' "$rel" | grep -q 'schedule_work(&s6d_release_work)'; then
+	bad "640 close still ends the session"
+else
+	ok
+fi
+if printf '%s\n' "$rel" | grep -q 's6d_cmap_frozen = false'; then ok; else bad "reopen unfreezes"; fi
+
+if grep -q 'a->frame - a->seen\[page\] + 1u' "$AGE"; then ok; else bad "age 3"; fi
+if grep -q 'dmg\[2\]' "$PART"; then ok; else bad "erase damage"; fi
+
+echo "test_live_bugs: $pass passed, $fail failed"
+[ "$fail" = 0 ]
