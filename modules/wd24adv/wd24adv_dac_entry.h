@@ -294,6 +294,29 @@ static inline void wd24_dac_expand_image(const u8 image[768],
 	}
 }
 
+/* Inverse of the publish expand: the 6-bit DAC byte is channel >> 10. */
+static inline void wd24_dac_pack_cache(const u16 *r, const u16 *g, const u16 *b,
+				       u8 image[768])
+{
+	unsigned int i;
+
+	for (i = 0; i < 256; i++) {
+		image[i * 3] = (u8)((r[i] >> 10) & 0x3f);
+		image[i * 3 + 1] = (u8)((g[i] >> 10) & 0x3f);
+		image[i * 3 + 2] = (u8)((b[i] >> 10) & 0x3f);
+	}
+}
+
+/* Close leaves published set. A later open then matches the cache, because
+ * FBIOPUTCMAP may have changed colour RAM. The load snapshot stays the
+ * restore image and is not the compare target on that later open.
+ */
+static inline int wd24_cmap_publish_reopen(unsigned int published,
+					   unsigned int len, int have_rgb)
+{
+	return published && len == 256 && have_rgb;
+}
+
 static inline void wd24_dac_mask_ff(const struct wd24_dac_io *io)
 {
 	io->outb(io->p, 0xff, WD24_DAC_PEL);
