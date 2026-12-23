@@ -294,17 +294,22 @@ static inline void wd24_dac_expand_image(const u8 image[768],
 	}
 }
 
-/* Inverse of the publish expand: the 6-bit DAC byte is channel >> 10. */
-static inline void wd24_dac_pack_cache(const u16 *r, const u16 *g, const u16 *b,
-				       u8 image[768])
+/* Inverse of the publish expand: the 6-bit DAC byte is channel >> 10.
+ * Compare in place. A second 768-byte stack image pushes s6d_cmap_publish
+ * over the 1280-byte frame limit.
+ */
+static inline unsigned int wd24_dac_diff_cache(const u8 live[768],
+					       const u16 *r, const u16 *g,
+					       const u16 *b)
 {
-	unsigned int i;
+	unsigned int i, n = 0;
 
 	for (i = 0; i < 256; i++) {
-		image[i * 3] = (u8)((r[i] >> 10) & 0x3f);
-		image[i * 3 + 1] = (u8)((g[i] >> 10) & 0x3f);
-		image[i * 3 + 2] = (u8)((b[i] >> 10) & 0x3f);
+		n += ((live[i * 3] ^ (u8)((r[i] >> 10) & 0x3f)) & 0x3f) != 0;
+		n += ((live[i * 3 + 1] ^ (u8)((g[i] >> 10) & 0x3f)) & 0x3f) != 0;
+		n += ((live[i * 3 + 2] ^ (u8)((b[i] >> 10) & 0x3f)) & 0x3f) != 0;
 	}
+	return n;
 }
 
 /* Close leaves published set. A later open then matches the cache, because

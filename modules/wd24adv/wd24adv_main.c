@@ -2351,6 +2351,7 @@ static int s6d_fb_mmap_13h(struct vm_area_struct *vma, unsigned long len)
 	s6d_vma = vma;
 	/* 0 is this window, not a bank page. SETWIN did not run. */
 	s6d_st->mapped_base = 0;
+	wd24s6d_thrash_reset(&s6d_st->thrash);
 	return 0;
 }
 
@@ -2381,8 +2382,36 @@ static int s6d_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	vma->vm_private_data = info;
 	s6d_vma = vma;
 	s6d_st->mapped_base = ~0u;
+	/* A new mapping starts with no PTEs. Switch history from the
+	 * previous client must not latch the first banks of this one.
+	 * Alternation inside this mapping still latches.
+	 */
+	wd24s6d_thrash_reset(&s6d_st->thrash);
 	hw_rel();
 	return 0;
+}
+
+/* Linux 6.18 fb_chrdev warns and returns -EINVAL when these hooks are
+ * absent. This framebuffer is mmap-only, so read and write are -ENODEV.
+ */
+static ssize_t s6d_fb_read(struct fb_info *info, char __user *buf,
+			   size_t count, loff_t *ppos)
+{
+	(void)info;
+	(void)buf;
+	(void)count;
+	(void)ppos;
+	return -ENODEV;
+}
+
+static ssize_t s6d_fb_write(struct fb_info *info, const char __user *buf,
+			    size_t count, loff_t *ppos)
+{
+	(void)info;
+	(void)buf;
+	(void)count;
+	(void)ppos;
+	return -ENODEV;
 }
 
 static void s6d_cmap_out(void *p, u8 v, u16 port)
@@ -2472,7 +2501,6 @@ static void s6d_cmap_apply(struct fb_info *info, struct wd24_cmap_fault f)
 static int s6d_cmap_publish(struct fb_info *info)
 {
 	u8 live_dac[768];
-	u8 expect[768];
 	struct wd24_cmap_fault f;
 	int err;
 	int have_rgb;
@@ -2492,9 +2520,8 @@ static int s6d_cmap_publish(struct fb_info *info)
 	if (s6d_cmap_published) {
 		if (!wd24_cmap_publish_reopen(1, info->cmap.len, have_rgb))
 			return -ENODEV;
-		wd24_dac_pack_cache(info->cmap.red, info->cmap.green,
-				    info->cmap.blue, expect);
-		if (wd24_dac_diff6(live_dac, expect)) {
+		if (wd24_dac_diff_cache(live_dac, info->cmap.red,
+					info->cmap.green, info->cmap.blue)) {
 			f = wd24_cmap_read_mismatch();
 			s6d_cmap_apply(info, f);
 			return f.err;
@@ -2688,6 +2715,8 @@ static int s6d_fb_release(struct fb_info *info, int user)
 		if (s6d_armed && s6d_st && s6d_st->active) {
 			s6d_st->stopping = false;
 			s6d_cmap_frozen = false;
+			s6d_st->mapped_base = ~0u;
+			wd24s6d_thrash_reset(&s6d_st->thrash);
 		}
 		hw_rel();
 		return 0;
@@ -3463,6 +3492,12 @@ static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
 	if (cmd == WD24S6D_IOC_FLIP) {
 		struct wd24s6d_flip fr;
 
+		/* 640x480 has no page flip. Refuse before touching the
+		 * userspace pointer: fbtest passes arg 0 and expects -ENODEV,
+		 * not the -EFAULT that copy_from_user returns for that pointer.
+		 */
+		if (!s6d_13h)
+			return -ENODEV;
 		if (copy_from_user(&fr, (void __user *)arg, sizeof(fr)))
 			return -EFAULT;
 		hw_acq();
@@ -3479,6 +3514,8 @@ static int s6d_fb_ioctl(struct fb_info *info, unsigned int cmd, unsigned long ar
 		u32 page;
 		unsigned int i;
 
+		if (!s6d_13h)
+			return -ENODEV;
 		if (copy_from_user(&ag, (void __user *)arg, sizeof(ag)))
 			return -EFAULT;
 		hw_acq();
@@ -3748,6 +3785,8 @@ static const struct fb_ops s6d_fbops = {
 	.fb_setcolreg	= s6d_fb_setcolreg,
 	.fb_blank	= s6d_fb_blank,
 	.fb_pan_display	= s6d_fb_pan_display,
+	.fb_read	= s6d_fb_read,
+	.fb_write	= s6d_fb_write,
 	.fb_mmap	= s6d_fb_mmap,
 	.fb_ioctl	= s6d_fb_ioctl,
 	.fb_fillrect	= s6d_fillrect,
@@ -3764,6 +3803,8 @@ static const struct fb_ops s6d_fbops_cmap = {
 	.fb_setcolreg	= s6d_fb_setcolreg,
 	.fb_blank	= s6d_fb_blank,
 	.fb_pan_display	= s6d_fb_pan_display,
+	.fb_read	= s6d_fb_read,
+	.fb_write	= s6d_fb_write,
 	.fb_mmap	= s6d_fb_mmap,
 	.fb_ioctl	= s6d_fb_ioctl,
 	.fb_fillrect	= s6d_fillrect,

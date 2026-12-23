@@ -42,7 +42,7 @@ static void dac_read_live(u8 live[768])
 /* Same compare the module uses: first open vs snapshot, later open vs cache. */
 static int publish_open(void)
 {
-	u8 live[768], expect[768];
+	u8 live[768];
 	int have_rgb = 1;
 
 	if (frozen)
@@ -51,8 +51,7 @@ static int publish_open(void)
 	if (published) {
 		if (!wd24_cmap_publish_reopen(published, 256, have_rgb))
 			return -19;
-		wd24_dac_pack_cache(cache_r, cache_g, cache_b, expect);
-		if (wd24_dac_diff6(live, expect))
+		if (wd24_dac_diff_cache(live, cache_r, cache_g, cache_b))
 			return -5;
 		busy = 1;
 		frozen = 0;
@@ -160,7 +159,7 @@ int main(void)
 	FILE *f;
 	char src[256 * 1024];
 	size_t n;
-	u8 live[768], packed[768];
+	u8 live[768];
 	int err;
 
 	load_model();
@@ -196,10 +195,11 @@ int main(void)
 	err = publish_open();
 	T(err == -5 && !published, "first open still requires the snapshot");
 
+	load_model();
 	wd24_dac_expand_image(snap, cache_r, cache_g, cache_b);
-	wd24_dac_pack_cache(cache_r, cache_g, cache_b, packed);
 	dac_read_live(live);
-	T(!wd24_dac_diff6(packed, snap), "pack round-trips the snapshot");
+	T(!wd24_dac_diff_cache(live, cache_r, cache_g, cache_b),
+	  "cache compare round-trips the snapshot");
 	T(wd24_cmap_publish_reopen(1, 256, 1) == 1, "reopen ready");
 	T(wd24_cmap_publish_reopen(0, 256, 1) == 0, "first open is not reopen");
 	T(wd24_cmap_publish_reopen(1, 0, 1) == 0, "short cache is not reopen");
@@ -210,8 +210,10 @@ int main(void)
 		n = fread(src, 1, sizeof src - 1, f);
 		fclose(f);
 		src[n] = 0;
-		T(strstr(src, "wd24_dac_pack_cache") != NULL,
-		  "publish packs the cache on reopen");
+		T(strstr(src, "wd24_dac_diff_cache") != NULL,
+		  "publish compares the cache on reopen");
+		T(strstr(src, "u8 expect[768]") == NULL,
+		  "publish does not keep a second 768-byte frame");
 		T(strstr(src, "wd24_cmap_publish_reopen") != NULL,
 		  "publish uses the reopen gate");
 		T(strstr(src, "if (s6d_cmap_published)") != NULL,
