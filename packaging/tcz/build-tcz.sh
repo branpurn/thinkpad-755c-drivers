@@ -101,8 +101,9 @@ squash() {
 	tcz=$2
 	touch_repro "$stage"
 	rm -f "$tcz"
-	# squashfs-tools 4.5+ : reproducible timestamps + uid 0.
-	mksquashfs "$stage" "$tcz" \
+	# squashfs-tools 4.6+ refuses SOURCE_DATE_EPOCH together with
+	# -mkfs-time. Pass the epoch on the command line only.
+	env -u SOURCE_DATE_EPOCH mksquashfs "$stage" "$tcz" \
 		-comp xz -b 128k -Xdict-size 100% \
 		-noappend -all-root -no-xattrs -no-exports \
 		-mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH" \

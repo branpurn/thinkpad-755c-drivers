@@ -185,4 +185,9 @@ A failed load that never `insmod`s needs only step 2.
   workflow artifacts
 - a summary table on `$GITHUB_STEP_SUMMARY`
 
-The existing `.github/workflows/wd24adv.yml` compile job is unchanged.
+The existing `.github/workflows/wd24adv.yml` module job seeds
+`Module.symvers` from `modules/wd24adv/floppy-exports.txt` via
+`packaging/tcz/prepare-i486-kbuild.sh seed-symvers` before the
+out-of-tree compile (`ARCH=i386`, `CC=gcc-14`). The seed is rewritten
+from the current allowlist (CRC 0) so new exports are not dropped. A
+kernel-generated table with non-zero CRCs is left alone.

@@ -152,13 +152,13 @@ module_arch() {
 ensure_symvers() {
 	sv="$KBUILD_DIR/Module.symvers"
 	list="$ROOT/modules/wd24adv/floppy-exports.txt"
-	if [ -s "$sv" ] && grep -q . "$sv" && ! grep -q 'is missing' "$sv"; then
-		# Keep a full kernel-generated table when present.
-		if grep -q 'EXPORT_SYMBOL' "$sv"; then
-			return 0
-		fi
-	fi
 	[ -f "$list" ] || die "no floppy allowlist $list"
+	# Keep a kernel-generated table (non-zero CRCs). Always refresh
+	# our 0x00000000 seed so allowlist additions are not dropped.
+	if [ -s "$sv" ] && grep -q 'EXPORT_SYMBOL' "$sv" \
+		&& grep -Eq '^0x[1-9a-fA-F]' "$sv"; then
+		return 0
+	fi
 	log "seeding Module.symvers from floppy-exports.txt"
 	: > "$sv"
 	while IFS= read -r s; do
