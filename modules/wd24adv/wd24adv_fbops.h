@@ -30,6 +30,51 @@ static inline void wd24_check_var_keep_activate(unsigned int activate,
 		*out = activate;
 }
 
+/* Runtime FBIOPUT_VSCREENINFO accepts the two proven 8 bpp sessions.
+ * 0 = 640x480-8, 1 = 320x200-8, -22 = anything else.
+ */
+static inline int wd24_fb_geom(unsigned int xres, unsigned int yres,
+			       unsigned int bpp)
+{
+	if (bpp != 8)
+		return -22;
+	if (xres == 640 && yres == 480)
+		return 0;
+	if (xres == 320 && yres == 200)
+		return 1;
+	return -22;
+}
+
+/* Dual-window begin() entry, read-only. Same checks as wd24s6b_begin. */
+static inline int wd24_bank_begin_ok(u8 pr1, u8 gr6, u8 pr0a, int unlocked)
+{
+	if (pr1 & 0x08)
+		return 0;
+	if ((pr1 & 0xc0) != 0xc0)
+		return 0;
+	if ((gr6 & 0x0c) != 0x04)
+		return 0;
+	if (pr0a != 0)
+		return 0;
+	if (unlocked != 0)
+		return 0;
+	return 1;
+}
+
+/* Live 640x480 session: split already on, map still 64 KiB at A0000. */
+static inline int wd24_bank_session_ok(u8 pr1, u8 gr6, int unlocked)
+{
+	if (!(pr1 & 0x08))
+		return 0;
+	if ((pr1 & 0xc0) != 0xc0)
+		return 0;
+	if ((gr6 & 0x0c) != 0x04)
+		return 0;
+	if (unlocked != 0)
+		return 0;
+	return 1;
+}
+
 /* 0 = unblank (bit clear), 1 = screen off (bit set). */
 static inline int wd24_blank_sr01(int blank, u8 sr01, u8 *out)
 {
