@@ -128,7 +128,7 @@ static int cycle(const char *mode, u16 r, u16 g, u16 b)
 	snprintf(what, sizeof what, "%s FBIOPUTCMAP", mode);
 	err = put_full(r, g, b);
 	T(err == 0 && (cache_r[7] >> 10) == ((r >> 10) & 0x3f), what);
-	T(!memcmp(vm.dac, snap, 768) == 0, "PUT changes colour RAM");
+	T(memcmp(vm.dac, snap, 768) != 0, "PUT changes colour RAM");
 
 	mapped = 1;
 	snprintf(what, sizeof what, "%s mmap", mode);

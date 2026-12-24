@@ -739,6 +739,23 @@ static void wd24_vc_release_graphics(void)
 	do_unblank_screen(1);
 }
 
+/* Reopen after userspace KDSETMODE TEXT. The chip is already in a
+ * graphics map, so do_blank_screen's save_screen would read B8000.
+ * KD_GRAPHICS alone stops vgacon_scroll and console writes.
+ */
+static void wd24_vc_claim_graphics(void)
+{
+	struct vc_data *vc;
+
+	if (s6d_bind)
+		return;
+	vc = wd24_fg_vc();
+	if (!vc || vc->vc_mode == KD_GRAPHICS)
+		return;
+	vc->vc_mode = KD_GRAPHICS;
+	vc_gfx_held = true;
+}
+
 /* one hardware operation: caller holds hw_lock */
 enum hw_op { OP_LOAD, OP_MODE, OP_TEXT, OP_EXPIRE };
 static const char *const op_name[] = { "load", "mode", "text", "trial expiry" };
@@ -769,7 +786,12 @@ static int hw_run(enum hw_op op, const struct wd24_mode *m)
 	 * After the set only A0000-AFFFF is mapped, so a later save
 	 * reads FF FF and the text restore paints white cells.
 	 */
-	if (op == OP_MODE && m && !strcmp(m->name, "320x200-8"))
+	/* Hold before the set, while B8000 is still the text map.
+	 * 640x480 also maps A0000, so a later save_screen would read
+	 * the wrong window. 13h has the same hole.
+	 */
+	if (op == OP_MODE && m && (!strcmp(m->name, "320x200-8") ||
+				   !strcmp(m->name, "640x480-8")))
 		wd24_vc_hold_graphics();
 	hw->be->begin(hw);
 	switch (op) {
@@ -789,7 +811,8 @@ static int hw_run(enum hw_op op, const struct wd24_mode *m)
 		break;
 	}
 	hw->be->end(hw);
-	if (err && op == OP_MODE && m && !strcmp(m->name, "320x200-8"))
+	if (err && op == OP_MODE && m && (!strcmp(m->name, "320x200-8") ||
+					  !strcmp(m->name, "640x480-8")))
 		wd24_vc_release_graphics();
 	if (!err && op == OP_MODE && m && !strcmp(m->name, "320x200-8")) {
 		struct wd24_scan sc;
@@ -2486,6 +2509,34 @@ static void s6d_cmap_apply(struct fb_info *info, struct wd24_cmap_fault f)
 	}
 }
 
+/* Rewrite the published cache. Caller holds hw_lock. No 768-byte stack. */
+static int s6d_cmap_rewrite_cache(struct fb_info *info)
+{
+	struct wd24_dac_io dio;
+	unsigned int i;
+	int err = 0;
+
+	if (!info || !hw || !hw->io || !info->cmap.red || !info->cmap.green ||
+	    !info->cmap.blue || info->cmap.len != 256)
+		return -ENODEV;
+	dio.outb = s6d_cmap_out;
+	dio.inb = s6d_cmap_in;
+	dio.p = hw;
+	wd24_dac_mask_ff(&dio);
+	for (i = 0; i < 256; i++) {
+		struct wd24_dac_entry ent;
+
+		err = wd24_dac_entry(i, info->cmap.red[i], info->cmap.green[i],
+				     info->cmap.blue[i], &ent);
+		if (!err)
+			err = wd24_dac_put_entry(&dio, ent.index, ent.rgb[0],
+						 ent.rgb[1], ent.rgb[2]);
+		if (err)
+			return err;
+	}
+	return 0;
+}
+
 /* Caller holds info->lock and hw_lock. A matching read publishes <<10.
  * The read writes 3C6=FFh and 3C7=00 before the compare. It does not
  * write 3C9. A mismatch latches failed and does not free the cache.
@@ -2522,9 +2573,24 @@ static int s6d_cmap_publish(struct fb_info *info)
 			return -ENODEV;
 		if (wd24_dac_diff_cache(live_dac, info->cmap.red,
 					info->cmap.green, info->cmap.blue)) {
-			f = wd24_cmap_read_mismatch();
-			s6d_cmap_apply(info, f);
-			return f.err;
+			/* KDSETMODE TEXT makes vgacon set_palette rewrite
+			 * entries 0-15. The published cache is the fb
+			 * palette. Put it back. A second mismatch latches.
+			 */
+			err = s6d_cmap_rewrite_cache(info);
+			if (err) {
+				f = wd24_cmap_read_mismatch();
+				s6d_cmap_apply(info, f);
+				return f.err;
+			}
+			hw->be->dac_read(hw, 0xff, live_dac);
+			if (wd24_dac_diff_cache(live_dac, info->cmap.red,
+						info->cmap.green,
+						info->cmap.blue)) {
+				f = wd24_cmap_read_mismatch();
+				s6d_cmap_apply(info, f);
+				return f.err;
+			}
 		}
 		return 0;
 	}
@@ -2605,6 +2671,177 @@ static int s6d_fb_setcmap(struct fb_cmap *cmap, struct fb_info *info)
 	return f.err;
 }
 
+/* Read-only banking snapshot. Caller holds hw_lock. */
+static void s6d_bank_read(u8 *pr1, u8 *gr6, u8 *pr0a, int *unlocked)
+{
+	*pr1 = wd24_read(hw, WD24_GR, WD24_GR_PR1);
+	*gr6 = wd24_read(hw, WD24_GR, 0x06);
+	*pr0a = wd24_read(hw, WD24_GR, WD24_GR_PR0A);
+	*unlocked = hw->be->seq_unlocked ? hw->be->seq_unlocked(hw) : -1;
+}
+
+static void s6d_geom_apply(struct fb_info *info, int mode_13h)
+{
+	struct fb_var_screeninfo *var = &info->var;
+	struct fb_fix_screeninfo *fix = &info->fix;
+
+	if (mode_13h) {
+		var->xres = WD24_PRESENT_SRC_W;
+		var->yres = WD24_PRESENT_SRC_H;
+		var->xres_virtual = WD24_PRESENT_SRC_W;
+		var->yres_virtual = WD24_PRESENT_SRC_H;
+		var->vmode = FB_VMODE_DOUBLE;
+		fix->line_length = WD24_PRESENT_SRC_W;
+		fix->smem_len = WD24_PRESENT_SRC;
+		fix->ypanstep = 1;
+		info->screen_size = WD24_PRESENT_SRC;
+	} else {
+		var->xres = WD24S6D_XRES;
+		var->yres = WD24S6D_YRES;
+		var->xres_virtual = WD24S6D_XRES;
+		var->yres_virtual = WD24S6D_YRES;
+		var->vmode = FB_VMODE_NONINTERLACED;
+		fix->line_length = WD24S6D_LINE;
+		fix->smem_len = WD24S6D_MMAP_LEN;
+		fix->ypanstep = 0;
+		info->screen_size = WD24S6D_MMAP_LEN;
+	}
+	var->bits_per_pixel = WD24S6D_BPP;
+	var->red.offset = 0;
+	var->red.length = 6;
+	var->green.offset = 0;
+	var->green.length = 6;
+	var->blue.offset = 0;
+	var->blue.length = 6;
+	var->xoffset = 0;
+	var->yoffset = 0;
+	s6d_13h = mode_13h;
+	flip_cpu = 0;
+	flip_used = 0;
+	flip_hot = 0;
+	flip_skip = 0;
+	flip_wait = 0;
+	flip_latch_to = 0;
+	flip_scans = 0;
+	wd24_age_reset(&page_age);
+	wd24_flip_latch_init(&flip_latch);
+	if (s6d_st) {
+		s6d_st->mapped_base = ~0u;
+		wd24s6d_thrash_reset(&s6d_st->thrash);
+	}
+}
+
+/* Cited text restore, then the cited mode set. Caller holds hw_lock
+ * and console_lock. Does not unregister the framebuffer.
+ */
+static int s6d_program_mode(int want_13h)
+{
+	const struct wd24_mode *m;
+	int err;
+
+	if (s6d_vma)
+		return -EBUSY;
+	if (!hw || !hw->saved || !s6d_st || !s6d_b)
+		return -ENODEV;
+	if (s6d_st->active && !s6d_13h) {
+		hw->be->begin(hw);
+		hw->tag = "S6d: end before mode switch";
+		err = wd24s6b_end(s6d_b);
+		hw->be->end(hw);
+		s6d_st->active = false;
+		if (err)
+			return err;
+	} else {
+		s6d_st->active = false;
+	}
+	hw->be->begin(hw);
+	hw->tag = want_13h ? "S6d: 320x200-8" : "S6d: 640x480-8";
+	if (!hw->in_text) {
+		err = wd24_plan_text(hw);
+		if (err) {
+			hw->be->end(hw);
+			return err;
+		}
+	}
+	m = wd24_mode_find(want_13h ? "320x200-8" : "640x480-8");
+	err = wd24_plan_mode(hw, m);
+	if (!err && s6d_cmap_published && s6d_info)
+		err = s6d_cmap_rewrite_cache(s6d_info);
+	hw->be->end(hw);
+	if (err)
+		return err;
+	hw->trial_pending = false;
+	hw->confirmed = true;
+	hw->nmismatch = 0;
+	hw->failed = false;
+	s6d_geom_apply(s6d_info, want_13h);
+	if (!want_13h) {
+		hw->be->begin(hw);
+		err = wd24s6b_begin(s6d_b, s6b_io ? s6b_io : &s6_live_io);
+		hw->be->end(hw);
+		if (err) {
+			s6d_b->state = WD24S6B_OFF;
+			return err;
+		}
+	}
+	s6d_st->active = true;
+	s6d_st->stopping = false;
+	return 0;
+}
+
+/* Put the proven session back after vgacon touched the chip.
+ * Caller holds hw_lock. Takes console_lock around the register work.
+ */
+static int s6d_reclaim(void)
+{
+	u8 pr1, gr6, pr0a;
+	int unlocked, err = 0;
+	int want_13h = s6d_13h;
+
+	if (!hw || !s6d_st || s6d_vma)
+		return s6d_vma ? -EBUSY : -ENODEV;
+	s6d_bank_read(&pr1, &gr6, &pr0a, &unlocked);
+	if (!want_13h && s6d_st->active && s6d_b &&
+	    s6d_b->state == WD24S6B_ON &&
+	    wd24_bank_session_ok(pr1, gr6, unlocked) && !hw->nmismatch)
+		return 0;
+	if (want_13h && s6d_st->active && !hw->in_text && !hw->nmismatch &&
+	    (gr6 & 0x0c) == 0x04)
+		return 0;
+#ifndef WD24S1_QEMU_FAKE
+	s6d_ender = current;
+	hw_rel();
+	console_lock();
+	hw_acq();
+#endif
+	wd24_vc_claim_graphics();
+	if (!want_13h && wd24_bank_begin_ok(pr1, gr6, pr0a, unlocked) &&
+	    !hw->nmismatch && !hw->in_text) {
+		if (s6d_st->active && s6d_b && s6d_b->state == WD24S6B_ON) {
+			hw->be->begin(hw);
+			(void)wd24s6b_end(s6d_b);
+			hw->be->end(hw);
+		}
+		s6d_st->active = false;
+		hw->be->begin(hw);
+		err = wd24s6b_begin(s6d_b, s6b_io ? s6b_io : &s6_live_io);
+		hw->be->end(hw);
+		if (!err) {
+			s6d_st->active = true;
+			s6d_st->stopping = false;
+		} else {
+			s6d_b->state = WD24S6B_OFF;
+		}
+	} else {
+		err = s6d_program_mode(want_13h);
+	}
+#ifndef WD24S1_QEMU_FAKE
+	console_unlock();
+	s6d_ender = NULL;
+#endif
+	return err;
+}
+
 static int s6d_fb_open(struct fb_info *info, int user)
 {
 	int err = 0;
@@ -2624,11 +2861,21 @@ static int s6d_fb_open(struct fb_info *info, int user)
 		err = -EBUSY;
 #ifndef WD24S1_QEMU_FAKE
 	else if (!s6d_st || !s6d_armed || !hw || hw_dead || hw->in_text ||
-		 hw->nmismatch || !vmem || hw->no_vram || vram_dead)
+		 !vmem || hw->no_vram || vram_dead)
 		err = -ENODEV;
 #else
 	else if (!s6d_st || !s6d_armed)
 		err = -ENODEV;
+#endif
+#ifndef WD24S1_QEMU_FAKE
+	else if (hw) {
+		/* Healthy sessions return immediately. A VT text switch can
+		 * leave software state ON while GR06, PR1, or the lock moved.
+		 */
+		err = s6d_reclaim();
+		if (!err && !s6d_cmap)
+			s6d_busy = true;
+	}
 #endif
 	else if (!s6d_st->active) {
 		/* console_lock, then hw_lock. A fault already holds console. */
@@ -2670,6 +2917,13 @@ static int s6d_fb_open(struct fb_info *info, int user)
 			s6d_busy = true;
 	}
 	hw_rel();
+#ifndef WD24S1_QEMU_FAKE
+	if (!err) {
+		console_lock();
+		wd24_vc_claim_graphics();
+		console_unlock();
+	}
+#endif
 	if (err)
 		pr_err("S6d: fb open failed %d\n", err);
 	else if (s6d_busy)
@@ -3669,35 +3923,69 @@ out:
 }
 
 /*
- * Accept only the geometry this session already programmed. A mismatch
- * is -EINVAL and writes no register. A match copies the published var
- * back so a PUT cannot drop the DAC lengths.
+ * 640x480-8 and 320x200-8 are both accepted. A foreign geometry is
+ * -EINVAL and writes no register. activate is preserved so
+ * FB_ACTIVATE_TEST does not become FB_ACTIVATE_NOW.
  */
 static int s6d_fb_check_var(struct fb_var_screeninfo *var,
 			    struct fb_info *info)
 {
+	unsigned int activate;
+	int geom;
+
 	if (!var || !info)
 		return -EINVAL;
-	if (var->xres != info->var.xres || var->yres != info->var.yres ||
-	    var->bits_per_pixel != info->var.bits_per_pixel)
+	geom = wd24_fb_geom(var->xres, var->yres, var->bits_per_pixel);
+	if (geom < 0)
 		return -EINVAL;
-	{
-		unsigned int activate = var->activate;
-
-		*var = info->var;
-		wd24_check_var_keep_activate(activate, &var->activate);
+	activate = var->activate;
+	*var = info->var;
+	if (geom == 1) {
+		var->xres = WD24_PRESENT_SRC_W;
+		var->yres = WD24_PRESENT_SRC_H;
+		var->xres_virtual = WD24_PRESENT_SRC_W;
+		var->yres_virtual = WD24_PRESENT_SRC_H;
+		var->vmode = FB_VMODE_DOUBLE;
+	} else {
+		var->xres = WD24S6D_XRES;
+		var->yres = WD24S6D_YRES;
+		var->xres_virtual = WD24S6D_XRES;
+		var->yres_virtual = WD24S6D_YRES;
+		var->vmode = FB_VMODE_NONINTERLACED;
 	}
+	var->bits_per_pixel = WD24S6D_BPP;
+	var->red.offset = 0;
+	var->red.length = 6;
+	var->green.offset = 0;
+	var->green.length = 6;
+	var->blue.offset = 0;
+	var->blue.length = 6;
+	var->xoffset = 0;
+	var->yoffset = 0;
+	wd24_check_var_keep_activate(activate, &var->activate);
 	return 0;
 }
 
-/* check_var already replaced a foreign geometry with the programmed
- * one, so this writes no register.
- */
+/* fb_set_var holds console_lock. A mapped client keeps its stride. */
 static int s6d_fb_set_par(struct fb_info *info)
 {
+	int want_13h, err = 0;
+
 	if (!info)
 		return -EINVAL;
-	return 0;
+	want_13h = wd24_fb_geom(info->var.xres, info->var.yres,
+			       info->var.bits_per_pixel) == 1;
+	if (want_13h == s6d_13h)
+		return 0;
+	hw_acq();
+	if (s6d_vma)
+		err = -EBUSY;
+	else if (!s6d_armed || !hw || hw_dead)
+		err = -ENODEV;
+	else
+		err = s6d_program_mode(want_13h);
+	hw_rel();
+	return err;
 }
 
 /* DAC programming stays on fb_setcmap, installed only for s6d_cmap=1.
