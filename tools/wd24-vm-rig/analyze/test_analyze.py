@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 from classify_fields import classify
-from ppmutil import LETTER_Y, PANEL_H, PANEL_W, blit, solid, write_ppm
+from pick_milestones import hud_band_ok, is_doom
+from ppmutil import HUD_Y0, HUD_Y1, LETTER_Y, PANEL_H, PANEL_W, SCALE, blit, solid, write_ppm
 
 HERE = Path(__file__).resolve().parent
 
@@ -98,6 +99,73 @@ def main() -> int:
         blit(letter, PANEL_W, 0, LETTER_Y, PANEL_W, 400, (0, 0, 170))
         if classify(bytes(letter), PANEL_W, PANEL_H) == "desktop":
             print("FAIL 13h letterbox classified as desktop")
+            fail += 1
+
+        # 13h 2x-doubled letterbox. Diagonal colourful playfield with
+        # no status bar (the screen-melt / shear case). The same 16
+        # inks wrap through rows 168..199, so the HUD band is not
+        # distinct even though unique_play is high.
+        shear = bytearray(solid(PANEL_W, PANEL_H, (0, 0, 0)))
+        pal = [(40 + i * 12, 30 + i * 8, 20 + i * 10) for i in range(16)]
+        for sy in range(200):
+            for sx in range(320):
+                ink = pal[(sx + sy) % 16]
+                blit(
+                    shear,
+                    PANEL_W,
+                    sx * SCALE,
+                    LETTER_Y + sy * SCALE,
+                    SCALE,
+                    SCALE,
+                    ink,
+                )
+        if hud_band_ok(bytes(shear), PANEL_W, PANEL_H):
+            print("FAIL sheared 13h passed HUD band")
+            fail += 1
+        if is_doom(bytes(shear), PANEL_W, PANEL_H):
+            print("FAIL sheared 13h counted as doom")
+            fail += 1
+
+        # Same 3D-ish playfield, then a gray status bar with red that
+        # never appears above row 168.
+        hud = bytearray(shear)
+        blit(hud, PANEL_W, 0, HUD_Y0, PANEL_W, HUD_Y1 - HUD_Y0, (96, 96, 104))
+        blit(hud, PANEL_W, 40, HUD_Y0 + 8, 80, 24, (200, 16, 16))
+        blit(hud, PANEL_W, 280, HUD_Y0 + 8, 40, 24, (220, 200, 40))
+        if not hud_band_ok(bytes(hud), PANEL_W, PANEL_H):
+            print("FAIL status-bar 13h rejected HUD band")
+            fail += 1
+        if not is_doom(bytes(hud), PANEL_W, PANEL_H):
+            print("FAIL status-bar 13h not doom")
+            fail += 1
+
+        # Picker must take the HUD frame, not the more-colourful wipe.
+        capd = t / "pick"
+        capd.mkdir()
+        write_ppm(capd / "f00010.ppm", PANEL_W, PANEL_H, bytes(shear))
+        write_ppm(capd / "f00011.ppm", PANEL_W, PANEL_H, bytes(hud))
+        art = t / "pick-art"
+        art.mkdir()
+        r = run([sys.executable, "pick_milestones.py", str(capd), str(art)])
+        if r.returncode != 0:
+            print("FAIL pick_milestones rc")
+            fail += 1
+        js = (art / "milestones.json").read_text()
+        if '"doom": "f00011.ppm"' not in js or '"doom_hud": "ok"' not in js:
+            print("FAIL picker chose wipe over HUD")
+            fail += 1
+        # Wipe-only capture must not silently pass.
+        capw = t / "wipe"
+        capw.mkdir()
+        write_ppm(capw / "f00010.ppm", PANEL_W, PANEL_H, bytes(shear))
+        artw = t / "wipe-art"
+        artw.mkdir()
+        r = run([sys.executable, "pick_milestones.py", str(capw), str(artw)])
+        if r.returncode == 0:
+            print("FAIL wipe-only capture passed")
+            fail += 1
+        if '"doom_hud": "fail"' not in (artw / "milestones.json").read_text():
+            print("FAIL wipe-only not doom_hud fail")
             fail += 1
     if fail:
         print(f"test_analyze: {fail} failed")

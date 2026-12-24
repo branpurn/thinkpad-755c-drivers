@@ -40,7 +40,14 @@ wait "$qpid" || true
 
 python3 "$HERE/analyze/classify_fields.py" "$CAPTURE" | tee "$BUILD/classify.txt"
 python3 "$HERE/analyze/sprite_check.py" "$CAPTURE" | tee "$BUILD/sprite_check.txt"
-python3 "$HERE/analyze/pick_milestones.py" "$CAPTURE" "$ART" | tee "$BUILD/milestones.txt"
+python3 "$HERE/analyze/pick_milestones.py" "$CAPTURE" "$ART" \
+	> "$BUILD/milestones.txt"
+pick_rc=$?
+cat "$BUILD/milestones.txt"
+if [ "$pick_rc" -ne 0 ]; then
+	echo "DOOM-HUD FAIL: pick_milestones rc=$pick_rc"
+	exit "$pick_rc"
+fi
 
 json_get() {
 	python3 -c "import json,sys; p=json.load(open(sys.argv[1])); v=p.get(sys.argv[2]) or ''; print(v)" "$1" "$2"

@@ -109,7 +109,7 @@ captured fields.
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
 | sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** on sprite fields (`vga_magenta` is index-5 6-bit DAC, not punch-through). Doom PLAYPAL contributes some exact (255,0,255) pixels in later fields. |
 | rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
-| Freedoom / `wd24x-doom` | PASS | ISA IDE `/dev/sda` ext2 ro; musl i486 `wd24x-doom` + `libwd24`; E1M1 `-warp 1 1`; 48 frames; `WD24-DOOM-OK`; 3-page `cr0c` 00/40/80; TCG med 85 ms/frame (~12 FPS); `flip skip 0` |
+| Freedoom / `wd24x-doom` | PASS | ISA IDE `/dev/sda` ext2 ro; musl i486 `wd24x-doom` + `libwd24`; E1M1 `-warp 1 1`; 48 frames; `WD24-DOOM-OK`; 3-page `cr0c` 00/40/80; TCG med 85 ms/frame (~12 FPS); `flip skip 0`; `DOOM-HUD PASS` `f00382.ppm` (seam 0.991, hud_only 0.102); wipe/shear fields rejected |
 
 04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
 cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
@@ -133,6 +133,11 @@ diffs against a reference directory of `fNNNNN.ppm`.
 `sprite_check.py` counts magenta/cyan punch-through and torn scanlines.
 `console_check.py` checks a clean first 13h field and a non-13h console
 after `rmmod`.
+`pick_milestones.py` will not accept a Freedoom field on play-colour
+count alone: source rows 168..199 must be a status-bar overlay (sharp
+seam at row 168, colours the 3D view does not use). The screen-melt
+wipe and a sheared/corrupt frame fail that check and cannot become
+`wd24-live-doom.png`.
 
 ## FLIP=1 vs FLIP=0
 

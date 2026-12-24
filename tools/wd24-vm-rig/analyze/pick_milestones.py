@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Pick 640x480 / partial / sprite fields from a capture directory."""
+"""Pick 640x480 / partial / sprite / Doom fields from a capture directory."""
 import json
 import sys
 from pathlib import Path
 
 from classify_fields import classify, unique_play
-from ppmutil import HUD_Y0, HUD_Y1, LETTER_Y, load_ppm, pixel, write_png
+from ppmutil import HUD_Y0, HUD_Y1, LETTER_Y, PLAY_Y0, PLAY_Y1, SCALE, load_ppm, pixel, write_png
+
+# Overlay vs continuation. Screen-melt and a pitch-sheared frame keep
+# the 3D picture running through source rows 168..199 (hud_only ~ 0,
+# seam ~ 0.25). A Freedoom status bar is a 2D strip: sharp seam at
+# row 168 (~0.98) and colours the playfield does not use (~0.11).
+HUD_SEAM_MIN = 0.70
+HUD_ONLY_MIN = 0.04
 
 
 def is_desktop(raw, w, h):
@@ -56,15 +63,60 @@ def is_sprite(raw, w, h):
     return n >= 3
 
 
+def hud_seam_frac(raw, w):
+    """Fraction of source pixels that change at row 168 (panel HUD_Y0)."""
+    y_play = HUD_Y0 - SCALE
+    if y_play < 0:
+        return 0.0
+    diff = tot = 0
+    for x in range(0, w, 2):
+        tot += 1
+        if pixel(raw, w, x, y_play) != pixel(raw, w, x, HUD_Y0):
+            diff += 1
+    return diff / tot if tot else 0.0
+
+
+def hud_only_frac(raw, w):
+    """Fraction of HUD pixels whose colour never appears in the playfield."""
+    play = set()
+    for y in range(PLAY_Y0, PLAY_Y1, 2):
+        for x in range(0, w, 2):
+            play.add(pixel(raw, w, x, y))
+    hit = tot = 0
+    for y in range(HUD_Y0, HUD_Y1, 2):
+        for x in range(0, w, 2):
+            tot += 1
+            if pixel(raw, w, x, y) not in play:
+                hit += 1
+    return hit / tot if tot else 0.0
+
+
+def hud_band_ok(raw, w, h=None):
+    """Source rows 168..199 look like a status bar, not more 3D view.
+
+    play_colors > N is not enough: the screen-melt wipe is colourful
+    and has no HUD. A sheared/corrupt frame continues the playfield
+    through the bottom 32 source rows.
+    """
+    _ = h
+    if hud_seam_frac(raw, w) < HUD_SEAM_MIN:
+        return False
+    if hud_only_frac(raw, w) < HUD_ONLY_MIN:
+        return False
+    return True
+
+
 def is_doom(raw, w, h):
-    """Freedoom 13h playfield: many play colours, not the fixtures."""
+    """Freedoom 13h: colourful playfield plus a real status-bar band."""
     kind = classify(raw, w, h)
     if not kind.startswith("13h"):
         return False
     if is_partial(raw, w, h) or is_sprite(raw, w, h):
         return False
     n = len(unique_play(raw, w, LETTER_Y, LETTER_Y + 160, cap=64))
-    return n >= 8
+    if n < 8:
+        return False
+    return hud_band_ok(raw, w, h)
 
 
 def copy_ppm(src: Path, dest: Path):
@@ -80,6 +132,7 @@ def main() -> int:
     files = sorted(cap.glob("f*.ppm"))
     desktop = partial = sprite = doom = None
     doom_best = -1
+    doom_rejected = 0
     for p in files:
         w, h, raw = load_ppm(p)
         if desktop is None and is_desktop(raw, w, h):
@@ -88,19 +141,48 @@ def main() -> int:
             partial = p
         if is_sprite(raw, w, h):
             sprite = p
+        kind = classify(raw, w, h)
+        colorful = (
+            kind.startswith("13h")
+            and not is_partial(raw, w, h)
+            and not is_sprite(raw, w, h)
+            and len(unique_play(raw, w, LETTER_Y, LETTER_Y + 160, cap=64)) >= 8
+        )
+        if colorful and not hud_band_ok(raw, w, h):
+            doom_rejected += 1
         if is_doom(raw, w, h):
             n = len(unique_play(raw, w, LETTER_Y, LETTER_Y + 160, cap=256))
             if n >= doom_best:
                 doom_best = n
                 doom = p
+    if doom:
+        doom_hud = "ok"
+    elif doom_rejected:
+        doom_hud = "fail"
+    else:
+        doom_hud = "skip"
     picked = {
         "desktop": desktop.name if desktop else None,
         "partial": partial.name if partial else None,
         "sprite": sprite.name if sprite else None,
         "doom": doom.name if doom else None,
         "doom_play_colors": doom_best if doom else 0,
+        "doom_hud": doom_hud,
+        "doom_rejected": doom_rejected,
+        "doom_hud_seam": 0,
+        "doom_hud_only": 0,
     }
+    if doom:
+        w, h, raw = load_ppm(doom)
+        picked["doom_hud_seam"] = round(hud_seam_frac(raw, w), 3)
+        picked["doom_hud_only"] = round(hud_only_frac(raw, w), 3)
     print(json.dumps(picked, indent=2))
+    if doom_hud == "ok":
+        print(f"DOOM-HUD PASS {doom.name} seam {picked['doom_hud_seam']} only {picked['doom_hud_only']}")
+    elif doom_hud == "fail":
+        print(f"DOOM-HUD FAIL {doom_rejected} colourful 13h fields lacked a status-bar band")
+    else:
+        print("DOOM-HUD SKIP")
     (art / "milestones.json").write_text(json.dumps(picked, indent=2) + "\n")
     if desktop:
         copy_ppm(desktop, art / "wd24-live-640x480.ppm")
@@ -110,7 +192,7 @@ def main() -> int:
         copy_ppm(sprite, art / "wd24-sample-sprite.ppm")
     if doom:
         copy_ppm(doom, art / "wd24-live-doom.ppm")
-    return 0
+    return 1 if doom_hud == "fail" else 0
 
 
 if __name__ == "__main__":
