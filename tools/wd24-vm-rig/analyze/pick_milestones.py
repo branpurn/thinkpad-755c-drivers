@@ -13,6 +13,9 @@ from ppmutil import HUD_Y0, HUD_Y1, LETTER_Y, PLAY_Y0, PLAY_Y1, SCALE, load_ppm,
 # row 168 (~0.98) and colours the playfield does not use (~0.11).
 HUD_SEAM_MIN = 0.70
 HUD_ONLY_MIN = 0.04
+# Moving combat reuses HUD greys/reds in the 3D view (~0.018).
+# Used by doom_demo_audit after the first strong status bar.
+HUD_ONLY_COMBAT = 0.012
 
 
 def is_desktop(raw, w, h):
@@ -106,6 +109,16 @@ def hud_band_ok(raw, w, h=None):
     return True
 
 
+def hud_combat_ok(raw, w, h=None):
+    """Post-wipe gameplay: status-bar seam plus combat-tolerant hud_only."""
+    _ = h
+    if hud_seam_frac(raw, w) < HUD_SEAM_MIN:
+        return False
+    if hud_only_frac(raw, w) < HUD_ONLY_COMBAT:
+        return False
+    return True
+
+
 def is_doom(raw, w, h):
     """Freedoom 13h: colourful playfield plus a real status-bar band."""
     kind = classify(raw, w, h)
@@ -130,13 +143,15 @@ def main() -> int:
     art = Path(sys.argv[2] if len(sys.argv) > 2 else cap)
     art.mkdir(parents=True, exist_ok=True)
     files = sorted(cap.glob("f*.ppm"))
-    desktop = partial = sprite = doom = None
+    desktop = desktop_last = partial = sprite = doom = None
     doom_best = -1
     doom_rejected = 0
     for p in files:
         w, h, raw = load_ppm(p)
-        if desktop is None and is_desktop(raw, w, h):
-            desktop = p
+        if is_desktop(raw, w, h):
+            if desktop is None:
+                desktop = p
+            desktop_last = p
         if is_partial(raw, w, h):
             partial = p
         if is_sprite(raw, w, h):
@@ -163,6 +178,8 @@ def main() -> int:
         doom_hud = "skip"
     picked = {
         "desktop": desktop.name if desktop else None,
+        "desktop_stress": desktop.name if desktop else None,
+        "desktop_after": desktop_last.name if desktop_last else None,
         "partial": partial.name if partial else None,
         "sprite": sprite.name if sprite else None,
         "doom": doom.name if doom else None,
@@ -186,6 +203,9 @@ def main() -> int:
     (art / "milestones.json").write_text(json.dumps(picked, indent=2) + "\n")
     if desktop:
         copy_ppm(desktop, art / "wd24-live-640x480.ppm")
+        copy_ppm(desktop, art / "wd24-live-desktop-stress.ppm")
+    if desktop_last:
+        copy_ppm(desktop_last, art / "wd24-live-desktop-after-doom.ppm")
     if partial:
         copy_ppm(partial, art / "wd24-live-partial-3page.ppm")
     if sprite:

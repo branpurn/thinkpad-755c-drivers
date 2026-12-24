@@ -138,6 +138,8 @@ $GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/loadmod" \
 	"$HERE/guest/loadmod.c"
 $GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/desktop_scan" \
 	"$HERE/guest/desktop_scan.c"
+$GUEST_CC $GUEST_CFLAGS -std=gnu11 -o "$BUILD/desktop_stress" \
+	"$HERE/guest/desktop_stress.c"
 $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$ROOT/tools/libwd24" \
 	-o "$BUILD/wd24-partial" \
 	"$ROOT/tools/libwd24/wd24_partial.c" \
@@ -221,25 +223,29 @@ if [ ! -f "$BUILD/freedoom1.wad" ]; then
 	cp -f "$BUILD/freedoom/freedoom-$FREEDOOM_VER/freedoom1.wad" \
 		"$BUILD/freedoom1.wad"
 fi
+# Tiny Core-shaped .tcz (live vermagic) plus extracted /usr/local tree.
+sh "$HERE/host/pack-tcz.sh"
+
 # Partitionless ext2 image on the isapc ISA IDE bus. Never committed.
+# Holds the IWAD, the .tcz squashfs files, and the extracted TC layout.
 if [ -f "$BUILD/freedoom1.wad" ]; then
-	need_img=0
-	if [ ! -f "$BUILD/freedoom.img" ]; then
-		need_img=1
-	elif [ "$BUILD/freedoom1.wad" -nt "$BUILD/freedoom.img" ]; then
-		need_img=1
+	STAGE=$BUILD/iwad-root
+	rm -rf "$STAGE"
+	mkdir -p "$STAGE/wad" "$STAGE/tcz"
+	cp -f "$BUILD/freedoom1.wad" "$STAGE/wad/freedoom1.wad"
+	if [ -d "$BUILD/tcz" ]; then
+		cp -f "$BUILD/tcz/"*.tcz "$STAGE/tcz/" 2>/dev/null || true
+		cp -f "$BUILD/tcz/"*.tcz.list "$STAGE/tcz/" 2>/dev/null || true
+		cp -f "$BUILD/tcz/"*.tcz.info "$STAGE/tcz/" 2>/dev/null || true
+		if [ -d "$BUILD/tcz/extracted/usr" ]; then
+			cp -a "$BUILD/tcz/extracted/usr" "$STAGE/usr"
+		fi
 	fi
-	if [ "$need_img" = 1 ]; then
-		STAGE=$BUILD/iwad-root
-		rm -rf "$STAGE"
-		mkdir -p "$STAGE/wad"
-		cp -f "$BUILD/freedoom1.wad" "$STAGE/wad/freedoom1.wad"
-		# 36 MiB: 28.8 MiB wad + ext2 metadata, 0% reserved.
-		dd if=/dev/zero of="$BUILD/freedoom.img" bs=1M count=36 status=none
-		/usr/sbin/mkfs.ext2 -F -m 0 -L FREEDOOM -d "$STAGE" \
-			"$BUILD/freedoom.img"
-		echo "freedoom.img: $(stat -c%s "$BUILD/freedoom.img") bytes"
-	fi
+	# 40 MiB: 28.8 MiB wad + tcz/extracted tree + ext2 metadata.
+	dd if=/dev/zero of="$BUILD/freedoom.img" bs=1M count=40 status=none
+	/usr/sbin/mkfs.ext2 -F -m 0 -L FREEDOOM -d "$STAGE" \
+		"$BUILD/freedoom.img"
+	echo "freedoom.img: $(stat -c%s "$BUILD/freedoom.img") bytes"
 fi
 
 # --- initramfs ---
@@ -258,6 +264,7 @@ cp -f "$BUILD/poll3da" "$ST/wd24/poll3da"
 cp -f "$BUILD/sprite_fixture" "$ST/wd24/sprite_fixture"
 cp -f "$BUILD/loadmod" "$ST/wd24/loadmod"
 cp -f "$BUILD/desktop_scan" "$ST/wd24/desktop_scan"
+cp -f "$BUILD/desktop_stress" "$ST/wd24/desktop_stress"
 cp -f "$BUILD/wd24-partial" "$ST/wd24/wd24-partial"
 if [ -x "$BUILD/wd24_fbtest" ]; then
 	cp -f "$BUILD/wd24_fbtest" "$ST/wd24/wd24_fbtest"
@@ -275,7 +282,7 @@ cp -f "$HERE/guest/init.sh" "$ST/init"
 cp -f "$HERE/guest/run-baseline.sh" "$ST/wd24/run-baseline.sh"
 chmod 755 "$ST/init" "$ST/wd24/run-baseline.sh" "$ST/wd24/wd24_run" \
 	"$ST/wd24/poll3da" "$ST/wd24/sprite_fixture" "$ST/wd24/loadmod" \
-	"$ST/wd24/desktop_scan" "$ST/wd24/wd24-partial"
+	"$ST/wd24/desktop_scan" "$ST/wd24/desktop_stress" "$ST/wd24/wd24-partial"
 if [ -x "$ST/wd24/wd24_fbtest" ]; then
 	chmod 755 "$ST/wd24/wd24_fbtest"
 fi

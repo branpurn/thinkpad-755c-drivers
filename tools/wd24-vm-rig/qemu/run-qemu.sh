@@ -52,7 +52,7 @@ fi
 # shellcheck disable=SC2086
 exec "$QEMU" -machine isapc -cpu 486 -m "$MEM" -accel tcg \
 	$ICOUNT_ARGS $L_ARGS $DRIVE_ARGS \
-	-vga none -device wd90c24,vgamem_mb=1,capture-dir="$CAPTURE",capture-max="${WD24X_CAPTURE_MAX:-500}" \
+	-vga none -device wd90c24,vgamem_mb=1,capture-dir="$CAPTURE",capture-max="${WD24X_CAPTURE_MAX:-2000}" \
 	-kernel "$KERNEL" -initrd "$INITRD" \
 	-append "$APPEND" \
 	-serial "file:$SERIAL_LOG" -display none -no-reboot

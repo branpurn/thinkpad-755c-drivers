@@ -64,7 +64,10 @@ sh tools/wd24-vm-rig/run-rig.sh
 Pins: `tools/wd24-vm-rig/qemu/pins.env`. Freedoom 0.13.0 is fetched as a
 legal IWAD into the build cache (never committed). The 28 MiB wad is
 packed into a partitionless ext2 image on the isapc ISA IDE bus
-(`pata_legacy` at 0x1f0) and mounted `-o ro` in the guest. QEMU 9.2
+(`pata_legacy` at 0x1f0) and mounted `-o ro` in the guest, together
+with Tiny Core-shaped `wd24adv-6.18.57.tcz` / `wd24adv-tools.tcz`
+(live vermagic `6.18.57-wd24vm`, not the production `6.18.57-tc755x`
+pin) and the extracted `/usr/local` tree. QEMU 9.2
 `ide-hd` refuses a read-only block node, so RO is the guest mount.
 `doomgeneric` still mallocs the IWAD, so the live Doom proof uses
 `WD24X_MEM=64` (36 MiB is not enough once kernel, initramfs, wad, and
@@ -81,10 +84,12 @@ vermagic `6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b`
 (`wd24adv.ko` rebuilt out of tree with stock `Kbuild`
 `-Werror=frame-larger-than=1280`; this tree does not edit
 `modules/wd24adv/`). Guest `wd24_fbtest` is PR #16 `c020672` unpatched
-(volatile bank-edge stores and LETTER2X/DIRECT PRESENT fill). 429
-captured fields.
+(volatile bank-edge stores and LETTER2X/DIRECT PRESENT fill). 777
+captured fields. Guest `insmod` is from
+`/usr/local/lib/modules/6.18.57-wd24vm/kernel/drivers/video/fbdev/wd24adv.ko`
+after a bind of the extracted tcz tree.
 
-**22 PASS / 0 FAIL / 0 SKIP** (22 checks)
+**26 PASS / 1 FAIL (PR #14) / 0 SKIP** (27 checks)
 
 | check | result | measured |
 | --- | --- | --- |
@@ -98,7 +103,9 @@ captured fields.
 | 64 KiB mmap scan | PASS | `banks=5 bytes=307200 bad=0 sigbus=0` |
 | second `/dev/fb0` while mapped | PASS | `open2_while_mapped fd=-1 errno=16` (`EBUSY`) |
 | reopen `/dev/fb0` after close | PASS | `open3_after_close fd=3 errno=0` |
-| `wd24_fbtest --device /dev/fb0 --cmap` | PASS | `wd24_fbtest live: 60 passed, 0 failed, 5 skipped` |
+| Tiny Core tcz path | PASS | squashfs `wd24adv-6.18.57.tcz` + `wd24adv-tools.tcz`; `WD24-TCZ-KO /usr/local/lib/modules/6.18.57-wd24vm/kernel/drivers/video/fbdev/wd24adv.ko` |
+| desktop stress 640 | PASS | 12 mmap frames, 5 banks, cursor+cmap; `/proc/wd24adv/s6d` `thrash 0 latched 0` |
+| `wd24_fbtest --device /dev/fb0 --cmap --vt /dev/tty0` | PASS | `wd24_fbtest live: 62 passed, 0 failed, 3 skipped` |
 | `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
 | PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
 | PARTIAL fake 3-page | PASS | `frames=16 stale=0` |
@@ -109,7 +116,11 @@ captured fields.
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
 | sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** on sprite fields (`vga_magenta` is index-5 6-bit DAC, not punch-through). Doom PLAYPAL contributes some exact (255,0,255) pixels in later fields. |
 | rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
-| Freedoom / `wd24x-doom` | PASS | ISA IDE `/dev/sda` ext2 ro; musl i486 `wd24x-doom` + `libwd24`; E1M1 `-warp 1 1`; 48 frames; `WD24-DOOM-OK`; 3-page `cr0c` 00/40/80; TCG med 85 ms/frame (~12 FPS); `flip skip 0`; `DOOM-HUD PASS` `f00382.ppm` (seam 0.991, hud_only 0.102); wipe/shear fields rejected |
+| Freedoom DEMO1 | PASS | `-timedemo demo1` (IWAD lump; `couldn't open demo1.lmp` is the file probe); 220 frames; `WD24-DOOM-OK`; `framestats` min 71 med 85 p95 86 p99 87 max 88 render_ms 1304 copy_ms 7 flip_ms 17470; `flip skip 0 wait 260 latch_to 0`; VAL/sprite `cr0c` 00/40/80 |
+| DEMO1 HUD + motion | PASS | 420 post-wipe gameplay fields, `hud_fail=0` (100%); `hud_combat_ok` seam≥0.70 hud_only≥0.012 after the first strict status bar; wipe 22 fields excluded; motion_max 0.902 moving 190/419 pairs |
+| 640 after Doom | PASS | `WD24-LIVE-640-AFTER-RC=0`; packed-8 split + custom cmap (not PLAYPAL, not 13h letterbox) |
+| FBIOBLANK PM | PASS | `WD24-PM-POWERDOWN rc=0`; `WD24-PM-UNBLANK rc=0`; then another 640 repaint |
+| reopen after `wd24_fbtest --vt` | FAIL | next `/dev/fb0` open is `-EIO` (`wd24s6b_begin` in `wd24adv_main.c` ~2647), then `-ENODEV`. Flagged for PR #14; not patched here |
 
 04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
 cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
@@ -119,7 +130,20 @@ PRESENT while mapped returns `-EBUSY` once the request passes
 `wd24_blit_allow`. This rig did not patch `modules/wd24adv/` or
 `tools/wd24-fbtest/`.
 
-`wd24_fbtest live: 60 passed, 0 failed, 5 skipped`
+`wd24_fbtest live: 62 passed, 0 failed, 3 skipped`
+
+`s6d_fb_check_var` (`wd24adv_main.c` ~3671) refuses a runtime
+`FBIOPUT_VSCREENINFO` 320×200 from a 640×480 session (`WD24-MODE-PUT-13H
+rc=-1 errno=22`). Mode switch in this rig is `rmmod` / `insmod` with
+`mode=`; that is the documented load-time geometry, not a silent
+workaround.
+
+After `wd24_fbtest --vt /dev/tty0`, the next `open("/dev/fb0")` returns
+`-EIO` from `wd24s6b_begin` (`wd24adv_main.c` ~2647) and the following
+open is `-ENODEV` (s6b state OFF). Repro: 640×480 `s6d_cmap=1`,
+`wd24_fbtest --device /dev/fb0 --cmap --vt /dev/tty0`, then another
+open. FBIOBLANK before fbtest succeeded. This tree does not patch
+`modules/wd24adv/` for that; it belongs on PR #14.
 
 See-through / glass sprites did not reproduce on this QEMU model in either
 flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels
@@ -135,9 +159,14 @@ diffs against a reference directory of `fNNNNN.ppm`.
 after `rmmod`.
 `pick_milestones.py` will not accept a Freedoom field on play-colour
 count alone: source rows 168..199 must be a status-bar overlay (sharp
-seam at row 168, colours the 3D view does not use). The screen-melt
-wipe and a sheared/corrupt frame fail that check and cannot become
-`wd24-live-doom.png`.
+seam at row 168, colours the 3D view does not use, `hud_only ≥ 0.04`).
+The screen-melt wipe and a sheared/corrupt frame fail that check and
+cannot become `wd24-live-doom.png`.
+`doom_demo_audit.py` walks every colourful 13h field: the first strict
+status bar ends the wipe, then every later gameplay field must pass
+`hud_combat_ok` (`hud_only ≥ 0.012`) so E1M6 combat PLAYPAL overlap
+cannot fail a crisp HUD, and consecutive playfields must actually
+move.
 
 ## FLIP=1 vs FLIP=0
 
@@ -146,7 +175,8 @@ the same `/dev/fb0` mmap and `WD24S6D_IOC_FLIP` path as `wd24x-doom`.
 Freedoom 0.13.0 is packed into `$WD24X_BUILD/freedoom.img` (ext2,
 never committed) and attached on isapc `isa-ide`. `wd24x-doom` is
 i486 musl static, links `libwd24` (`wd24_begin_frame` / `PAGE_AGE` /
-3-page FLIP), and runs 48 Mode 13h frames with
+3-page FLIP), and runs 220 Mode 13h frames of Freedoom `DEMO1`
+(`-timedemo demo1`) with
 `WD24X_DOOM_FB=aperture`, `WD24X_DOOM_PRESENT=13h`,
 `WD24X_DOOM_PALETTE=put`, `WD24X_DOOM_FLIP=1`. Host gcc `-m32`
 glibc objects emit CMOV; `build-vm.sh` rebuilds if `.comment`

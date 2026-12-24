@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from classify_fields import classify
-from pick_milestones import hud_band_ok, is_doom
+from pick_milestones import hud_band_ok, hud_combat_ok, is_doom
 from ppmutil import HUD_Y0, HUD_Y1, LETTER_Y, PANEL_H, PANEL_W, SCALE, blit, solid, write_ppm
 
 HERE = Path(__file__).resolve().parent
@@ -138,6 +138,17 @@ def main() -> int:
         if not is_doom(bytes(hud), PANEL_W, PANEL_H):
             print("FAIL status-bar 13h not doom")
             fail += 1
+        # Combat PLAYPAL overlap: HUD greys/reds also appear in the
+        # 3D view, so hud_only drops. Subsequent-frame check allows that.
+        combat = bytearray(hud)
+        blit(combat, PANEL_W, 0, LETTER_Y, PANEL_W, 80, (96, 96, 104))
+        blit(combat, PANEL_W, 80, LETTER_Y + 40, 120, 40, (200, 16, 16))
+        if hud_band_ok(bytes(combat), PANEL_W, PANEL_H):
+            print("FAIL combat overlap passed strict HUD start")
+            fail += 1
+        if not hud_combat_ok(bytes(combat), PANEL_W, PANEL_H):
+            print("FAIL combat palette-overlap HUD rejected")
+            fail += 1
 
         # Picker must take the HUD frame, not the more-colourful wipe.
         capd = t / "pick"
@@ -166,6 +177,40 @@ def main() -> int:
             fail += 1
         if '"doom_hud": "fail"' not in (artw / "milestones.json").read_text():
             print("FAIL wipe-only not doom_hud fail")
+            fail += 1
+
+        # Moving DEMO1 audit: wipe, then HUD frames whose playfield shifts.
+        capd2 = t / "demo"
+        capd2.mkdir()
+        artd = t / "demo-art"
+        artd.mkdir()
+        write_ppm(capd2 / "f00001.ppm", PANEL_W, PANEL_H, bytes(shear))
+        for i in range(10):
+            fr = bytearray(hud)
+            blit(
+                fr,
+                PANEL_W,
+                16 + i * 24,
+                LETTER_Y + 8,
+                220,
+                200,
+                (20 + i * 8, 180, 40),
+            )
+            write_ppm(capd2 / f"f{i+2:05d}.ppm", PANEL_W, PANEL_H, bytes(fr))
+        r = run([sys.executable, "doom_demo_audit.py", str(capd2), str(artd)])
+        if r.returncode != 0:
+            print("FAIL doom_demo_audit moving HUD rc")
+            fail += 1
+        js = (artd / "doom_demo_audit.json").read_text()
+        if '"status": "pass"' not in js:
+            print("FAIL doom_demo_audit did not pass moving HUD")
+            fail += 1
+        if not (artd / "wd24-live-doom-demo-early.png").is_file():
+            print("FAIL missing demo-early png")
+            fail += 1
+        r = run([sys.executable, "doom_demo_audit.py", str(capw), str(t / "demo-wipe")])
+        if r.returncode == 0:
+            print("FAIL doom_demo_audit wipe-only passed")
             fail += 1
     if fail:
         print(f"test_analyze: {fail} failed")

@@ -7,11 +7,11 @@ BUILD=${WD24X_BUILD:-$ROOT/build/wd24-vm-rig}
 ART=${WD24X_ART:-/opt/cursor/artifacts}
 CAPTURE=${WD24X_CAPTURE:-$BUILD/capture}
 SERIAL_LOG=${WD24X_SERIAL:-$BUILD/serial.log}
-TIMEOUT_S=${WD24X_TIMEOUT:-900}
+TIMEOUT_S=${WD24X_TIMEOUT:-1200}
 # doomgeneric mallocs the 28 MiB IWAD; 36 MiB is not enough once the
 # kernel, initramfs, and zone heap are in RAM. 64 MiB is the doom proof.
 export WD24X_MEM=${WD24X_MEM:-64}
-export WD24X_CAPTURE_MAX=${WD24X_CAPTURE_MAX:-500}
+export WD24X_CAPTURE_MAX=${WD24X_CAPTURE_MAX:-2000}
 export WD24X_BUILD WD24X_CAPTURE="$CAPTURE" WD24X_SERIAL="$SERIAL_LOG"
 mkdir -p "$ART" "$CAPTURE"
 
@@ -48,6 +48,16 @@ if [ "$pick_rc" -ne 0 ]; then
 	echo "DOOM-HUD FAIL: pick_milestones rc=$pick_rc"
 	exit "$pick_rc"
 fi
+set +e
+python3 "$HERE/analyze/doom_demo_audit.py" "$CAPTURE" "$ART" \
+	> "$BUILD/doom_demo_audit.txt"
+audit_rc=$?
+set -e
+cat "$BUILD/doom_demo_audit.txt"
+if [ "$audit_rc" -ne 0 ]; then
+	echo "DOOM-DEMO FAIL: doom_demo_audit rc=$audit_rc"
+	exit "$audit_rc"
+fi
 
 json_get() {
 	python3 -c "import json,sys; p=json.load(open(sys.argv[1])); v=p.get(sys.argv[2]) or ''; print(v)" "$1" "$2"
@@ -57,6 +67,7 @@ first=$(json_get "$CAPTURE/classify.json" first_13h)
 sample=$(json_get "$CAPTURE/classify.json" sample_13h)
 last=$(json_get "$CAPTURE/classify.json" last_text)
 desk=$(json_get "$ART/milestones.json" desktop)
+desk_after=$(json_get "$ART/milestones.json" desktop_after)
 part=$(json_get "$ART/milestones.json" partial)
 spr=$(json_get "$ART/milestones.json" sprite)
 doom=$(json_get "$ART/milestones.json" doom)
@@ -101,6 +112,12 @@ if [ -n "$first" ] && [ -f "$CAPTURE/$first" ]; then
 	cp -f "$CAPTURE/$first" "$ART/wd24-first-13h.ppm"
 	cp -f "$samp" "$ART/wd24-sample-doom.ppm"
 	cp -f "$after" "$ART/wd24-console-after-rmmod.ppm"
+	if [ -n "$last" ] && [ -f "$CAPTURE/$last" ]; then
+		cp -f "$CAPTURE/$last" "$ART/wd24-live-console-after.ppm"
+	fi
+	if [ -n "$desk_after" ] && [ -f "$CAPTURE/$desk_after" ]; then
+		cp -f "$CAPTURE/$desk_after" "$ART/wd24-live-desktop-after-doom.ppm"
+	fi
 	cp -f "$ART/wd24-live-summary.ppm" "$ART/wd24-vm-rig-summary.ppm" 2>/dev/null || true
 fi
 python3 -c "
