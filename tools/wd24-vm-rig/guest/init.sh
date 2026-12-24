@@ -1,6 +1,6 @@
 #!/bin/sh
 # Busybox init for the WD90C24 QEMU rig. Serial only.
-/bin/busybox mkdir -p /proc /sys /dev /tmp /wd24
+/bin/busybox mkdir -p /proc /sys /dev /tmp /wd24 /mnt /mnt/wad
 /bin/busybox mount -t proc proc /proc
 /bin/busybox mount -t sysfs sysfs /sys
 /bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null

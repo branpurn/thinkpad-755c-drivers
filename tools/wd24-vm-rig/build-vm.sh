@@ -39,12 +39,20 @@ if [ ! -f "$KSRC/Makefile" ]; then
 fi
 KOBJ=$BUILD/kernel-obj
 mkdir -p "$KOBJ"
+FRAG=$HERE/kernel/tiny-i486.fragment
+need_kcfg=0
 if [ ! -f "$KOBJ/.config" ]; then
+	need_kcfg=1
+elif [ "$FRAG" -nt "$KOBJ/.config" ]; then
+	need_kcfg=1
+fi
+if [ "$need_kcfg" = 1 ]; then
 	make -C "$KSRC" O="$KOBJ" ARCH=i386 tinyconfig
 	KCONFIG_CONFIG="$KOBJ/.config" "$KSRC/scripts/kconfig/merge_config.sh" \
-		-m -O "$KOBJ" "$KOBJ/.config" "$HERE/kernel/tiny-i486.fragment" \
+		-m -O "$KOBJ" "$KOBJ/.config" "$FRAG" \
 		>/dev/null
 	make -C "$KSRC" O="$KOBJ" ARCH=i386 olddefconfig
+	rm -f "$KOBJ/arch/x86/boot/bzImage" "$KOBJ/Module.symvers"
 fi
 if [ ! -f "$KOBJ/arch/x86/boot/bzImage" ]; then
 	make -C "$KSRC" O="$KOBJ" ARCH=i386 -j"$JOBS" \
@@ -136,11 +144,10 @@ $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$ROOT/tools/libwd24" \
 	"$ROOT/tools/libwd24/wd24.c"
 
 # Optional wd24_fbtest from a sibling branch, never committed here.
-# Live proof uses origin/cursor/wd24-fbtest-desktop-pm-1e9e (ba39d95):
+# Live proof uses origin/cursor/wd24-fbtest-desktop-pm-1e9e (c020672):
 # volatile stores at the 64 KiB bank boundary so gcc -O2 does not
-# merge p[0xffff]/p[0x10000] into one unaligned 16-bit write.
-# guest/wd24_fbtest-present-mapped.patch then fills a LETTER2X/DIRECT
-# PRESENT so wd24_blit_allow does not -EINVAL before the mapped -EBUSY.
+# merge p[0xffff]/p[0x10000] into one unaligned 16-bit write, and a
+# LETTER2X/DIRECT PRESENT fill so mapped PRESENT hits -EBUSY.
 FBTEST_SRC=${WD24X_FBTEST_SRC:-}
 if [ -z "$FBTEST_SRC" ] && [ -d /tmp/wd24-fbtest/tools/wd24-fbtest ]; then
 	FBTEST_SRC=/tmp/wd24-fbtest/tools/wd24-fbtest
@@ -150,11 +157,6 @@ if [ -n "$FBTEST_SRC" ] && [ -f "$FBTEST_SRC/wd24_fbtest.c" ]; then
 	rm -rf "$FBTEST_BUILD"
 	mkdir -p "$FBTEST_BUILD"
 	cp -a "$FBTEST_SRC"/. "$FBTEST_BUILD"/
-	if [ -f "$HERE/guest/wd24_fbtest-present-mapped.patch" ]; then
-		patch -d "$FBTEST_BUILD" -p1 --forward --reject-file=/dev/null \
-			< "$HERE/guest/wd24_fbtest-present-mapped.patch" \
-			|| true
-	fi
 	if $GUEST_CC $GUEST_CFLAGS -std=gnu11 -I"$FBTEST_BUILD" \
 		-I"$ROOT/modules/wd24adv" \
 		-o "$BUILD/wd24_fbtest" \
@@ -173,7 +175,15 @@ fi
 # --- wd24x-doom (legal Freedoom IWAD only). Engine pin is DOOMGENERIC_PIN.
 # tools/wd24-doom/build.sh is not modified; this wrapper points it at a
 # gcc -m32 toolchain when the musl cross is absent. ---
+need_doom=0
 if [ ! -x "$BUILD/wd24x-doom" ]; then
+	need_doom=1
+elif readelf -p .comment "$BUILD/wd24x-doom" 2>/dev/null | grep -q Ubuntu; then
+	# Host gcc -m32 emits CMOV; the guest CPU is 486.
+	echo "wd24x-doom: rebuilding (host glibc/CMOV binary)"
+	need_doom=1
+fi
+if [ "$need_doom" = 1 ]; then
 	DG=$BUILD/doomgeneric
 	if [ ! -d "$DG/.git" ]; then
 		git clone "$DOOMGENERIC_URL" "$DG"
@@ -191,6 +201,16 @@ if [ ! -x "$BUILD/wd24x-doom" ]; then
 		cp -f "$BUILD/wd24x-doom.s" "$BUILD/wd24x-doom"
 	fi
 fi
+if [ -x "$BUILD/wd24x-doom" ]; then
+	NM=${WD24X_GUEST_NM:-$BUILD/i486-linux-musl-cross/bin/i486-linux-musl-nm}
+	if [ -x "$NM" ] && "$NM" -P "$BUILD/wd24x-doom" 2>/dev/null | grep -q 'wd24_begin_frame'; then
+		echo "wd24x-doom: libwd24 linked (wd24_begin_frame)"
+	elif strings "$BUILD/wd24x-doom" | grep -q 'WD24X-DOOM flip cr0c'; then
+		echo "wd24x-doom: libwd24 flip path present"
+	else
+		echo "wd24x-doom: warning: libwd24 flip path not found" >&2
+	fi
+fi
 
 # --- Freedoom IWAD (legal) ---
 fd=$DL/freedoom-$FREEDOOM_VER.zip
@@ -200,6 +220,26 @@ if [ ! -f "$BUILD/freedoom1.wad" ]; then
 	unzip -qo "$fd" -d "$BUILD/freedoom"
 	cp -f "$BUILD/freedoom/freedoom-$FREEDOOM_VER/freedoom1.wad" \
 		"$BUILD/freedoom1.wad"
+fi
+# Partitionless ext2 image on the isapc ISA IDE bus. Never committed.
+if [ -f "$BUILD/freedoom1.wad" ]; then
+	need_img=0
+	if [ ! -f "$BUILD/freedoom.img" ]; then
+		need_img=1
+	elif [ "$BUILD/freedoom1.wad" -nt "$BUILD/freedoom.img" ]; then
+		need_img=1
+	fi
+	if [ "$need_img" = 1 ]; then
+		STAGE=$BUILD/iwad-root
+		rm -rf "$STAGE"
+		mkdir -p "$STAGE/wad"
+		cp -f "$BUILD/freedoom1.wad" "$STAGE/wad/freedoom1.wad"
+		# 36 MiB: 28.8 MiB wad + ext2 metadata, 0% reserved.
+		dd if=/dev/zero of="$BUILD/freedoom.img" bs=1M count=36 status=none
+		/usr/sbin/mkfs.ext2 -F -m 0 -L FREEDOOM -d "$STAGE" \
+			"$BUILD/freedoom.img"
+		echo "freedoom.img: $(stat -c%s "$BUILD/freedoom.img") bytes"
+	fi
 fi
 
 # --- initramfs ---

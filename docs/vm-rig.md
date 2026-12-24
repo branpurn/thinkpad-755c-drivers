@@ -62,22 +62,29 @@ sh tools/wd24-vm-rig/run-rig.sh
 ```
 
 Pins: `tools/wd24-vm-rig/qemu/pins.env`. Freedoom 0.13.0 is fetched as a
-legal IWAD and is omitted from the 36 MiB guest unless
-`WD24X_INCLUDE_IWAD=1`. Copyrighted Doom WADs are not fetched or committed.
+legal IWAD into the build cache (never committed). The 28 MiB wad is
+packed into a partitionless ext2 image on the isapc ISA IDE bus
+(`pata_legacy` at 0x1f0) and mounted `-o ro` in the guest. QEMU 9.2
+`ide-hd` refuses a read-only block node, so RO is the guest mount.
+`doomgeneric` still mallocs the IWAD, so the live Doom proof uses
+`WD24X_MEM=64` (36 MiB is not enough once kernel, initramfs, wad, and
+zone heap are resident). Copyrighted Doom WADs are not fetched or
+committed.
 
 ## Live run against 04abc4b (this VM)
 
-Guest: `qemu-system-i386 -M isapc -cpu 486 -m 36 -accel tcg` with device
-`wd90c24`. Kernel `6.18.57-wd24vm` `CONFIG_M486`. Module vermagic
-`6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b` (`wd24adv.ko` rebuilt
-out of tree with stock `Kbuild` `-Werror=frame-larger-than=1280`; this tree
-does not edit `modules/wd24adv/`). Guest `wd24_fbtest` is PR #16
-`ba39d95` (`paint_ok` volatile stores at the 64 KiB bank edge) plus
-`guest/wd24_fbtest-present-mapped.patch` so PRESENT while mapped is a
-valid LETTER2X blit and hits `-EBUSY` instead of `wd24_blit_allow`
-`-EINVAL`. 331 captured fields.
+Guest: `qemu-system-i386 -M isapc -cpu 486 -m 64 -accel tcg` with device
+`wd90c24` and `ide-hd` on the machine's `isa-ide` bus. Kernel
+`6.18.57-wd24vm` `CONFIG_M486` plus `CONFIG_ATA` / `CONFIG_ATA_SFF` /
+`CONFIG_PATA_LEGACY` / `CONFIG_BLK_DEV_SD` / `CONFIG_EXT2_FS`. Module
+vermagic `6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b`
+(`wd24adv.ko` rebuilt out of tree with stock `Kbuild`
+`-Werror=frame-larger-than=1280`; this tree does not edit
+`modules/wd24adv/`). Guest `wd24_fbtest` is PR #16 `c020672` unpatched
+(volatile bank-edge stores and LETTER2X/DIRECT PRESENT fill). 429
+captured fields.
 
-**21 PASS / 0 FAIL / 1 SKIP** (22 checks)
+**22 PASS / 0 FAIL / 0 SKIP** (22 checks)
 
 | check | result | measured |
 | --- | --- | --- |
@@ -100,16 +107,17 @@ valid LETTER2X blit and hits `-EBUSY` instead of `wd24_blit_allow`
 | VAL strobe | PASS | `holds=6 fields=210 readback=0` |
 | FLIP=1 sprite fixture | PASS | 8 flips, `cr0c` 40/80/00 |
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
-| sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** over 331 fields (`vga_magenta=65904` is index-5 6-bit DAC, not punch-through) |
+| sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** on sprite fields (`vga_magenta` is index-5 6-bit DAC, not punch-through). Doom PLAYPAL contributes some exact (255,0,255) pixels in later fields. |
 | rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
-| Freedoom / `wd24x-doom` | SKIP | tiny i486 kernel has no ATA/FAT; 28 MiB IWAD is not in the 36 MiB RAM disk |
+| Freedoom / `wd24x-doom` | PASS | ISA IDE `/dev/sda` ext2 ro; musl i486 `wd24x-doom` + `libwd24`; E1M1 `-warp 1 1`; 48 frames; `WD24-DOOM-OK`; 3-page `cr0c` 00/40/80; TCG med 85 ms/frame (~12 FPS); `flip skip 0` |
 
 04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
 cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
-`copy_from_user`, and reopen stays `errno=0`. `ba39d95` volatile
-`movb` stores keep the 64 KiB bank-edge paint from store-merging;
+`copy_from_user`, and reopen stays `errno=0`. PR #16 `c020672` volatile
+`movb` stores keep the 64 KiB bank-edge paint from store-merging, and
 PRESENT while mapped returns `-EBUSY` once the request passes
-`wd24_blit_allow`. This rig did not patch `modules/wd24adv/`.
+`wd24_blit_allow`. This rig did not patch `modules/wd24adv/` or
+`tools/wd24-fbtest/`.
 
 `wd24_fbtest live: 60 passed, 0 failed, 5 skipped`
 
@@ -130,10 +138,14 @@ after `rmmod`.
 
 The guest runs `sprite_fixture` twice (`FLIP=1` then `FLIP=0`) through
 the same `/dev/fb0` mmap and `WD24S6D_IOC_FLIP` path as `wd24x-doom`.
-Freedoom 0.13.0 is 28 MiB and is not packed into the 36 MiB guest
-unless `WD24X_INCLUDE_IWAD=1`. `build-vm.sh` still fetches the legal
-IWAD for host-side use. `wd24x-doom` is built and included; it runs
-only when that IWAD is present.
+Freedoom 0.13.0 is packed into `$WD24X_BUILD/freedoom.img` (ext2,
+never committed) and attached on isapc `isa-ide`. `wd24x-doom` is
+i486 musl static, links `libwd24` (`wd24_begin_frame` / `PAGE_AGE` /
+3-page FLIP), and runs 48 Mode 13h frames with
+`WD24X_DOOM_FB=aperture`, `WD24X_DOOM_PRESENT=13h`,
+`WD24X_DOOM_PALETTE=put`, `WD24X_DOOM_FLIP=1`. Host gcc `-m32`
+glibc objects emit CMOV; `build-vm.sh` rebuilds if `.comment`
+contains Ubuntu.
 
 The QEMU device latches CR0C/CR0D on retrace in both flip modes.
 See-through sprites that exist only as LCD blending will not appear

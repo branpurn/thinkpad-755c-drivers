@@ -121,23 +121,40 @@ for b in /wd24/wd24x-doom /wd24/wd24x-doom.s; do
 		break
 	fi
 done
-# Optional read-only IDE/CF image (host -drive if=ide). The WAD
-# stays on the disk so the 36 MiB guest does not hold 28 MiB in RAM.
+# Read-only ISA IDE (isapc 0x1f0). The WAD stays on the disk so the
+# RAM disk does not hold 28 MiB. doomgeneric still mallocs it.
 if [ ! -d /mnt/wad ]; then
 	mkdir -p /mnt/wad
 fi
+echo WD24-WAD-WAIT
+echo WD24-PROC-PARTITIONS
+cat /proc/partitions 2>/dev/null || true
+echo WD24-DEV-DISK
+ls /dev/sda /dev/sda1 /dev/hda /dev/hda1 2>/dev/null || true
+# Busybox ash here has no $((arith)). Disk is already probed.
+mounted=
 for d in /dev/sda1 /dev/sda /dev/hda1 /dev/hda /dev/hdb1 /dev/hdb; do
-	if [ -b "$d" ]; then
+	if [ -e "$d" ]; then
 		echo WD24-WAD-DISK $d
-		mount -o ro "$d" /mnt/wad 2>/dev/null || \
-			mount -t ext2 -o ro "$d" /mnt/wad 2>/dev/null || \
-			mount -t vfat -o ro "$d" /mnt/wad 2>/dev/null || true
-		break
+		if mount -t ext2 -o ro "$d" /mnt/wad 2>/dev/null || \
+			mount -o ro "$d" /mnt/wad 2>/dev/null; then
+			echo WD24-WAD-MOUNT $d
+			mounted=1
+			break
+		fi
+		echo WD24-WAD-MOUNT-FAIL $d
 	fi
 done
+if [ -z "$mounted" ]; then
+	sleep 1
+	if [ -e /dev/sda ] && mount -t ext2 -o ro /dev/sda /mnt/wad; then
+		echo WD24-WAD-MOUNT /dev/sda
+		mounted=1
+	fi
+fi
 WAD=
-for w in /mnt/wad/freedoom1.wad /mnt/wad/freedoom.wad \
-	/wd24/freedoom1.wad /wd24/freedoom.wad; do
+for w in /mnt/wad/wad/freedoom1.wad /mnt/wad/freedoom1.wad \
+	/mnt/wad/freedoom.wad /wd24/freedoom1.wad /wd24/freedoom.wad; do
 	if [ -f "$w" ]; then
 		WAD=$w
 		break
@@ -145,6 +162,9 @@ for w in /mnt/wad/freedoom1.wad /mnt/wad/freedoom.wad \
 done
 if [ -n "$WAD" ]; then
 	echo WD24-WAD $WAD
+else
+	echo WD24-WAD-MISSING
+	ls /mnt/wad 2>/dev/null || true
 fi
 
 run_doom() {
@@ -157,16 +177,27 @@ run_doom() {
 	WD24X_DOOM_FLIP=$flip \
 	WD24X_DOOM_PRESENT=13h \
 	WD24X_DOOM_FB=aperture \
+	WD24X_DOOM_PALETTE=put \
 	WD24X_DOOM_IWAD=$WAD \
-	WD24X_DOOM_FRAMES="${WD24X_DOOM_FRAMES:-4}" \
-		"$DOOM" -iwad "$WAD" -timedemo demo1 -nosound -nogui \
+	WD24X_DOOM_FRAMESTATS=1 \
+	WD24X_DOOM_FRAMES="${WD24X_DOOM_FRAMES:-48}" \
+		"$DOOM" -iwad "$WAD" -skill 3 -warp 1 1 -nosound -nogui \
+		&& echo WD24-DOOM-OK flip=$flip \
 		|| echo WD24-DOOM-RC=$?
+	if [ -d /proc/wd24adv ]; then
+		echo WD24-PROC-DOOM
+		for f in /proc/wd24adv/*; do
+			echo "--- $f ---"
+			cat "$f" 2>/dev/null || true
+		done
+	fi
 }
 
 run_sprite 1
 run_sprite 0
+# 3-page flip + PAGE_AGE is the live Freedoom proof. FLIP=0 would
+# reload the 28 MiB IWAD a second time on TCG.
 run_doom 1
-run_doom 0
 
 echo WD24-RMMOD
 if [ -e /sys/class/vtconsole/vtcon1/bind ]; then

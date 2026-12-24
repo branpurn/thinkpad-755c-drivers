@@ -56,6 +56,17 @@ def is_sprite(raw, w, h):
     return n >= 3
 
 
+def is_doom(raw, w, h):
+    """Freedoom 13h playfield: many play colours, not the fixtures."""
+    kind = classify(raw, w, h)
+    if not kind.startswith("13h"):
+        return False
+    if is_partial(raw, w, h) or is_sprite(raw, w, h):
+        return False
+    n = len(unique_play(raw, w, LETTER_Y, LETTER_Y + 160, cap=64))
+    return n >= 8
+
+
 def copy_ppm(src: Path, dest: Path):
     dest.write_bytes(src.read_bytes())
     w, h, raw = load_ppm(src)
@@ -67,7 +78,8 @@ def main() -> int:
     art = Path(sys.argv[2] if len(sys.argv) > 2 else cap)
     art.mkdir(parents=True, exist_ok=True)
     files = sorted(cap.glob("f*.ppm"))
-    desktop = partial = sprite = None
+    desktop = partial = sprite = doom = None
+    doom_best = -1
     for p in files:
         w, h, raw = load_ppm(p)
         if desktop is None and is_desktop(raw, w, h):
@@ -76,10 +88,17 @@ def main() -> int:
             partial = p
         if is_sprite(raw, w, h):
             sprite = p
+        if is_doom(raw, w, h):
+            n = len(unique_play(raw, w, LETTER_Y, LETTER_Y + 160, cap=256))
+            if n >= doom_best:
+                doom_best = n
+                doom = p
     picked = {
         "desktop": desktop.name if desktop else None,
         "partial": partial.name if partial else None,
         "sprite": sprite.name if sprite else None,
+        "doom": doom.name if doom else None,
+        "doom_play_colors": doom_best if doom else 0,
     }
     print(json.dumps(picked, indent=2))
     (art / "milestones.json").write_text(json.dumps(picked, indent=2) + "\n")
@@ -89,6 +108,8 @@ def main() -> int:
         copy_ppm(partial, art / "wd24-live-partial-3page.ppm")
     if sprite:
         copy_ppm(sprite, art / "wd24-sample-sprite.ppm")
+    if doom:
+        copy_ppm(doom, art / "wd24-live-doom.ppm")
     return 0
 
 

@@ -7,7 +7,11 @@ BUILD=${WD24X_BUILD:-$ROOT/build/wd24-vm-rig}
 ART=${WD24X_ART:-/opt/cursor/artifacts}
 CAPTURE=${WD24X_CAPTURE:-$BUILD/capture}
 SERIAL_LOG=${WD24X_SERIAL:-$BUILD/serial.log}
-TIMEOUT_S=${WD24X_TIMEOUT:-420}
+TIMEOUT_S=${WD24X_TIMEOUT:-900}
+# doomgeneric mallocs the 28 MiB IWAD; 36 MiB is not enough once the
+# kernel, initramfs, and zone heap are in RAM. 64 MiB is the doom proof.
+export WD24X_MEM=${WD24X_MEM:-64}
+export WD24X_CAPTURE_MAX=${WD24X_CAPTURE_MAX:-500}
 export WD24X_BUILD WD24X_CAPTURE="$CAPTURE" WD24X_SERIAL="$SERIAL_LOG"
 mkdir -p "$ART" "$CAPTURE"
 
@@ -48,6 +52,7 @@ last=$(json_get "$CAPTURE/classify.json" last_text)
 desk=$(json_get "$ART/milestones.json" desktop)
 part=$(json_get "$ART/milestones.json" partial)
 spr=$(json_get "$ART/milestones.json" sprite)
+doom=$(json_get "$ART/milestones.json" doom)
 
 REF=$BUILD/ref
 mkdir -p "$REF"
@@ -79,6 +84,9 @@ if [ -n "$first" ] && [ -f "$CAPTURE/$first" ]; then
 	fi
 	if [ -n "$spr" ] && [ -f "$CAPTURE/$spr" ]; then
 		mont3=$CAPTURE/$spr
+	fi
+	if [ -n "$doom" ] && [ -f "$CAPTURE/$doom" ]; then
+		mont3=$CAPTURE/$doom
 	fi
 	python3 "$HERE/analyze/plot_summary.py" "$CAPTURE" \
 		"$ART/wd24-live-summary.ppm" \
