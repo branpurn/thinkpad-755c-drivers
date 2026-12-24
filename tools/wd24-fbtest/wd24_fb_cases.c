@@ -272,9 +272,26 @@ int wd24_fb_run_cases(struct wd24_fb *fb, struct wd24_tally *t)
 		}
 		{
 			struct wd24s6d_present pr;
+			static unsigned char src[WD24S6D_PRESENT_SRC];
 
+			/*
+			 * wd24_blit_allow rejects a zeroed request with
+			 * -EINVAL before the mapped -EBUSY check. LETTER2X
+			 * (640x480) / DIRECT (13h) plus a 64,000-byte source
+			 * is the contract that reaches -EBUSY on live /dev/fb0.
+			 */
 			memset(&pr, 0, sizeof(pr));
+			pr.pixels = (unsigned long)src;
+			pr.src_w = 320;
+			pr.src_h = 200;
 			pr.nbytes = WD24S6D_PRESENT_SRC;
+			if (fb->mode_13h) {
+				pr.op = WD24ADV_BLIT_DIRECT;
+				pr.scale = 1;
+			} else {
+				pr.op = WD24ADV_BLIT_LETTER2X;
+				pr.scale = 2;
+			}
 			err = wd24_fb_ioctl(fb, WD24S6D_IOC_PRESENT,
 					    (unsigned long)&pr);
 			wd24_ok(t, err == -EBUSY || err == -EFAULT,

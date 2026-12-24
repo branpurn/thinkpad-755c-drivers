@@ -295,6 +295,21 @@ int wd24_fb_ioctl(struct wd24_fb *fb, unsigned long req, unsigned long arg)
 	if (req == WD24S6D_IOC_FLIP)
 		return fb->mode_13h ? 0 : -ENODEV;
 	if (req == WD24S6D_IOC_PRESENT) {
+		struct wd24s6d_present *pr;
+
+		if (!arg)
+			return -EFAULT;
+		pr = (struct wd24s6d_present *)arg;
+		if (!pr->pixels || pr->src_w != 320 || pr->src_h != 200 ||
+		    pr->dst_x || pr->dst_y ||
+		    pr->nbytes != WD24S6D_PRESENT_SRC)
+			return -EINVAL;
+		if (fb->mode_13h) {
+			if (pr->op != WD24ADV_BLIT_DIRECT || pr->scale != 1)
+				return -EINVAL;
+		} else if (pr->op != WD24ADV_BLIT_LETTER2X || pr->scale != 2) {
+			return -EINVAL;
+		}
 		if (!fb->active || !fb->armed || fb->stopping)
 			return -ENODEV;
 		if (fb->mapped)

@@ -420,6 +420,7 @@ Copy this into the follow-up PR. Do not start it from this audit PR.
 | blank 0–4 = SR01 bit 5 | yes | yes |
 | pan refused | yes | yes |
 | mmap + cycles + `-ENODEV` after unbind | yes | unbind needs rmmod |
+| `PRESENT while mapped` | valid `LETTER2X`/`DIRECT` + 64000-byte src → `-EBUSY` | same (`04abc4b` live: 60/60) |
 | `KDSETMODE` | mock VT | `--vt /dev/ttyN` |
 | `platform_device` + `dev_pm_ops` present | source scan of `wd24adv_main.c` | — |
 

@@ -49,6 +49,7 @@ free VT; this tool only does that when a VT path is given.
 | `FBIOBLANK` levels 0–4 (all non-zero = SR01 bit 5) | yes | yes |
 | `FBIOPAN_DISPLAY` origin / yoffset 1 / xoffset 1 | yes | yes |
 | `mmap` `smem_len`, readback, second map `-EBUSY` | yes | yes (`paint_ok` uses `volatile` at `0xffff`/`0x10000` so gcc -O2 does not store-merge across 64 KiB banks) |
+| `WD24S6D_IOC_PRESENT` while mapped | yes (`LETTER2X`/`DIRECT` + 64000-byte src, then `-EBUSY`) | yes |
 | `open`/`mmap`/`munmap`/`close` cycles | yes | yes |
 | mmap/open after unbind `-ENODEV` | yes | no (needs rmmod) |
 | `KD_GRAPHICS` / `KD_TEXT` | yes | if `--vt` |
