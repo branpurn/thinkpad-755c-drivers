@@ -2,7 +2,9 @@
 /*
  * 640x480-8 desktop torture: write every 64 KiB bank, scroll a
  * multi-window pattern, move a cursor box, and cycle the colormap.
- * Optional argv: stress (default), repaint, probe.
+ * Optional argv: stress (default), repaint, aftervt, put13h, put640,
+ * busy (mapped PUT must be -EBUSY), pm. PUT stays in the requested
+ * geometry; it does not round-trip.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -46,10 +48,12 @@ static int put_cmap_frame(int fd, unsigned frame)
 	return 0;
 }
 
-static void paint_split(unsigned char *p)
+static void paint_split(unsigned char *p, unsigned mx)
 {
 	unsigned x, y, i;
 
+	if (mx > 640u - 32u)
+		mx = 640u - 32u;
 	for (y = 0; y < 480; y++) {
 		for (x = 0; x < 640; x++) {
 			unsigned char v;
@@ -64,7 +68,7 @@ static void paint_split(unsigned char *p)
 		}
 	}
 	for (i = 0; i < 32; i++)
-		memset(p + (16 + i) * 640 + 16, 15, 32);
+		memset(p + (16 + i) * 640 + mx, 15, 32);
 }
 
 static void paint_stress(unsigned char *p, unsigned len, unsigned frame)
@@ -118,37 +122,37 @@ static void paint_stress(unsigned char *p, unsigned len, unsigned frame)
 	       cx, cy);
 }
 
-static int probe_mode(int fd)
+static int put_geom(int fd, unsigned xres, unsigned yres, const char *tag)
 {
-	struct fb_var_screeninfo orig, req, now;
-	int rc13, rc640;
+	struct fb_var_screeninfo req, now;
+	int rc;
 
-	memset(&orig, 0, sizeof(orig));
-	if (ioctl(fd, FBIOGET_VSCREENINFO, &orig) != 0) {
-		printf("WD24-MODE-GET errno=%d\n", errno);
-		return -1;
-	}
-	printf("WD24-MODE-NOW %ux%u bpp=%u\n", orig.xres, orig.yres,
-	       orig.bits_per_pixel);
 	memset(&req, 0, sizeof(req));
-	req.xres = 320;
-	req.yres = 200;
-	req.xres_virtual = 320;
-	req.yres_virtual = 200;
+	req.xres = xres;
+	req.yres = yres;
+	req.xres_virtual = xres;
+	req.yres_virtual = yres;
 	req.bits_per_pixel = 8;
 	req.activate = FB_ACTIVATE_NOW;
-	rc13 = ioctl(fd, FBIOPUT_VSCREENINFO, &req);
-	memset(&now, 0, sizeof(now));
-	ioctl(fd, FBIOGET_VSCREENINFO, &now);
-	printf("WD24-MODE-PUT-13H rc=%d errno=%d xres=%u yres=%u\n", rc13,
-	       rc13 ? errno : 0, now.xres, now.yres);
-	orig.activate = FB_ACTIVATE_NOW;
-	rc640 = ioctl(fd, FBIOPUT_VSCREENINFO, &orig);
-	memset(&now, 0, sizeof(now));
-	ioctl(fd, FBIOGET_VSCREENINFO, &now);
-	printf("WD24-MODE-PUT-640 rc=%d errno=%d xres=%u yres=%u\n", rc640,
-	       rc640 ? errno : 0, now.xres, now.yres);
-	return (rc640 == 0 && now.xres == 640) ? 0 : 1;
+	rc = ioctl(fd, FBIOPUT_VSCREENINFO, &req);
+	{
+		int put_err = rc ? errno : 0;
+
+		memset(&now, 0, sizeof(now));
+		ioctl(fd, FBIOGET_VSCREENINFO, &now);
+		printf("WD24-MODE-PUT-%s rc=%d errno=%d xres=%u yres=%u\n", tag,
+		       rc, put_err, now.xres, now.yres);
+	}
+	{
+		struct fb_fix_screeninfo fix;
+
+		memset(&fix, 0, sizeof(fix));
+		if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0)
+			printf("WD24-MODE-FIX-%s line=%u smem=%u ypan=%u\n",
+			       tag, fix.line_length, fix.smem_len,
+			       fix.ypanstep);
+	}
+	return (rc == 0 && now.xres == xres && now.yres == yres) ? 0 : 1;
 }
 
 static int pm_blank(int fd)
@@ -168,13 +172,33 @@ int main(int argc, char **argv)
 	const char *mode = (argc > 1) ? argv[1] : "stress";
 	int fd, rc = 0;
 	struct fb_fix_screeninfo fix;
-	unsigned char *map;
-	unsigned len, frames, i;
+	struct fb_var_screeninfo var;
+	unsigned char *map = MAP_FAILED;
+	unsigned len, frames, i, mx;
 
 	fd = open("/dev/fb0", O_RDWR);
 	if (fd < 0) {
 		printf("WD24-STRESS open errno=%d\n", errno);
 		return 1;
+	}
+	memset(&var, 0, sizeof(var));
+	ioctl(fd, FBIOGET_VSCREENINFO, &var);
+	printf("WD24-MODE-NOW %ux%u bpp=%u\n", var.xres, var.yres,
+	       var.bits_per_pixel);
+	if (strcmp(mode, "put13h") == 0) {
+		rc = put_geom(fd, 320, 200, "13H");
+		close(fd);
+		return rc;
+	}
+	if (strcmp(mode, "put640") == 0) {
+		rc = put_geom(fd, 640, 480, "640");
+		close(fd);
+		return rc;
+	}
+	if (strcmp(mode, "pm") == 0) {
+		rc = pm_blank(fd);
+		close(fd);
+		return rc;
 	}
 	memset(&fix, 0, sizeof(fix));
 	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) != 0) {
@@ -189,25 +213,32 @@ int main(int argc, char **argv)
 		close(fd);
 		return 1;
 	}
-	if (strcmp(mode, "probe") == 0) {
+	if (strcmp(mode, "busy") == 0) {
+		struct fb_var_screeninfo req;
+		int put_err;
+
+		memset(&req, 0, sizeof(req));
+		req.xres = 320;
+		req.yres = 200;
+		req.xres_virtual = 320;
+		req.yres_virtual = 200;
+		req.bits_per_pixel = 8;
+		req.activate = FB_ACTIVATE_NOW;
+		rc = ioctl(fd, FBIOPUT_VSCREENINFO, &req);
+		put_err = rc ? errno : 0;
+		printf("WD24-MODE-PUT-13H-MAPPED rc=%d errno=%d\n", rc, put_err);
 		munmap(map, len);
-		rc = probe_mode(fd);
 		close(fd);
-		return rc;
+		return (rc < 0 && put_err == EBUSY) ? 0 : 1;
 	}
-	if (strcmp(mode, "repaint") == 0) {
+	if (strcmp(mode, "repaint") == 0 || strcmp(mode, "aftervt") == 0) {
+		mx = strcmp(mode, "aftervt") == 0 ? 592u : 16u;
 		put_cmap_frame(fd, 0);
-		paint_split(map);
-		printf("WD24-STRESS repaint bytes=%u\n", len);
+		paint_split(map, mx);
+		printf("WD24-STRESS %s bytes=%u marker=%u\n", mode, len, mx);
 		munmap(map, len);
 		close(fd);
 		return 0;
-	}
-	if (strcmp(mode, "pm") == 0) {
-		munmap(map, len);
-		rc = pm_blank(fd);
-		close(fd);
-		return rc;
 	}
 	frames = 12;
 	for (i = 0; i < frames; i++) {

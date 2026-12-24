@@ -98,18 +98,19 @@ dmesg | grep wd24adv || true
 rmmod wd24adv 2>/dev/null || true
 
 echo WD24-LIVE-640
-# Desktop P0: trial=0, s6d_bind=0. d4aec57 accepts trial=0 on the
-# live load path. Fallback stays only so a leftover refuse cannot
-# abort the rest of the proof. insmod is from the Tiny Core path.
+# One live load for the whole proof: 640x480-8, s6d_cmap=1. Mode
+# switch is FBIOPUT_VSCREENINFO, not rmmod/insmod. Fallback stays
+# only so a leftover refuse cannot abort the rest of the proof.
+# insmod is from the Tiny Core path.
 "$LOAD" "$KO" dryrun=0 live=1 mode=640x480-8 trial=0 s6d=1 \
-	s6d_fbcon=1 s6d_bind=0
+	s6d_fbcon=1 s6d_bind=0 s6d_cmap=1
 rc640=$?
 echo WD24-LIVE-640-RC=$rc640
 if [ "$rc640" != "0" ]; then
 	echo WD24-TRIAL0-REFUSED
 	dmesg | grep -E 'trial|wd24adv' || true
 	"$LOAD" "$KO" dryrun=0 live=1 mode=640x480-8 trial=600 s6d=1 \
-		s6d_fbcon=1 s6d_bind=0
+		s6d_fbcon=1 s6d_bind=0 s6d_cmap=1
 	echo WD24-LIVE-640-FALLBACK-RC=$?
 fi
 dmesg | grep wd24adv || true
@@ -127,8 +128,9 @@ if [ -x /wd24/desktop_scan ]; then
 	/wd24/desktop_scan || echo WD24-DESKTOP-RC=$?
 fi
 if [ -x /wd24/desktop_stress ]; then
-	echo WD24-MODE-PROBE
-	/wd24/desktop_stress probe || echo WD24-MODE-PROBE-RC=$?
+	echo WD24-MODE-BUSY
+	/wd24/desktop_stress busy
+	echo WD24-MODE-BUSY-RC=$?
 fi
 dump_s6d STRESS
 if [ -x /wd24/poll3da ]; then
@@ -136,15 +138,15 @@ if [ -x /wd24/poll3da ]; then
 	/wd24/poll3da 8 || true
 fi
 echo WD24-SHOT-640
-echo WD24-RMMOD-640
-rmmod wd24adv
-echo WD24-RMMOD-640-RC=$?
-dmesg | grep wd24adv || true
 
 echo WD24-LIVE-13H
-"$LOAD" "$KO" dryrun=0 live=1 mode=320x200-8 trial=180 s6d=1 \
-	s6d_fbcon=1 s6d_bind=0 present_mode=13h
-echo WD24-LIVE-13H-RC=$?
+# Runtime 640x480-8 -> 320x200-8. Do not rmmod.
+if [ -x /wd24/desktop_stress ]; then
+	/wd24/desktop_stress put13h
+	echo WD24-LIVE-13H-RC=$?
+else
+	echo WD24-LIVE-13H-RC=1
+fi
 dmesg | grep wd24adv || true
 if [ -x /wd24/poll3da ]; then
 	echo WD24-POLL-13H
@@ -241,30 +243,25 @@ run_sprite 0
 # reload the 28 MiB IWAD a second time on TCG.
 run_doom 1
 
-echo WD24-RMMOD-13H
-if [ -e /sys/class/vtconsole/vtcon1/bind ]; then
-	echo 0 > /sys/class/vtconsole/vtcon1/bind
-fi
-rmmod wd24adv
-echo WD24-RMMOD-13H-RC=$?
-
 echo WD24-LIVE-640-AFTER
-"$LOAD" "$KO" dryrun=0 live=1 mode=640x480-8 trial=0 s6d=1 \
-	s6d_fbcon=1 s6d_bind=0
-echo WD24-LIVE-640-AFTER-RC=$?
+# Runtime 320x200-8 -> 640x480-8. Still the same module load.
 if [ -x /wd24/desktop_stress ]; then
+	/wd24/desktop_stress put640
+	echo WD24-LIVE-640-AFTER-RC=$?
 	echo WD24-DESKTOP-AFTER-DOOM
-	/wd24/desktop_stress repaint || echo WD24-AFTER-RC=$?
+	/wd24/desktop_stress repaint
+	echo WD24-AFTER-RC=$?
+else
+	echo WD24-LIVE-640-AFTER-RC=1
 fi
 dump_s6d AFTER
-# FBIOBLANK while /dev/fb0 is still healthy. wd24_fbtest --vt then
-# leaves the next open at -EIO (wd24s6b_begin); that is a driver
-# follow-up, not something this script papers over.
 if [ -x /wd24/desktop_stress ]; then
 	echo WD24-PM-BLANK
-	/wd24/desktop_stress pm || echo WD24-PM-RC=$?
+	/wd24/desktop_stress pm
+	echo WD24-PM-RC=$?
 	echo WD24-DESKTOP-AFTER-PM
-	/wd24/desktop_stress repaint || echo WD24-AFTER-PM-RC=$?
+	/wd24/desktop_stress repaint
+	echo WD24-AFTER-PM-RC=$?
 fi
 dump_s6d PM
 if [ -x /wd24/wd24_fbtest ]; then
@@ -275,12 +272,13 @@ if [ -x /wd24/wd24_fbtest ]; then
 	/wd24/wd24_fbtest --device /dev/fb0 --cmap --vt /dev/tty0 \
 		|| echo WD24-FBTEST-RC=$?
 	echo WD24-FBTEST-REOPEN
-	/wd24/desktop_stress repaint || echo WD24-FBTEST-REOPEN-RC=$?
+	/wd24/desktop_stress aftervt
+	echo WD24-FBTEST-REOPEN-RC=$?
 fi
 if [ -x /wd24/poll3da ]; then
 	/wd24/poll3da 4 || true
 fi
-echo WD24-SHOT-AFTER
+echo WD24-SHOT-AFTER-VT
 echo WD24-RMMOD
 if [ -e /sys/class/vtconsole/vtcon1/bind ]; then
 	echo 0 > /sys/class/vtconsole/vtcon1/bind

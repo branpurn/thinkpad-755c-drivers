@@ -74,28 +74,30 @@ pin) and the extracted `/usr/local` tree. QEMU 9.2
 zone heap are resident). Copyrighted Doom WADs are not fetched or
 committed.
 
-## Live run against 04abc4b (this VM)
+## Live run against db70307 (this VM)
 
 Guest: `qemu-system-i386 -M isapc -cpu 486 -m 64 -accel tcg` with device
 `wd90c24` and `ide-hd` on the machine's `isa-ide` bus. Kernel
 `6.18.57-wd24vm` `CONFIG_M486` plus `CONFIG_ATA` / `CONFIG_ATA_SFF` /
 `CONFIG_PATA_LEGACY` / `CONFIG_BLK_DEV_SD` / `CONFIG_EXT2_FS`. Module
-vermagic `6.18.57-wd24vm mod_unload 486`. Driver is `04abc4b`
+vermagic `6.18.57-wd24vm mod_unload 486`. Driver is `db70307`
 (`wd24adv.ko` rebuilt out of tree with stock `Kbuild`
 `-Werror=frame-larger-than=1280`; this tree does not edit
-`modules/wd24adv/`). Guest `wd24_fbtest` is PR #16 `c020672` unpatched
-(volatile bank-edge stores and LETTER2X/DIRECT PRESENT fill). 777
-captured fields. Guest `insmod` is from
+`modules/wd24adv/` beyond the `--no-ff` merge of PR #14). Guest
+`wd24_fbtest` is PR #16 `c020672` unpatched (volatile bank-edge stores
+and LETTER2X/DIRECT PRESENT fill). 777 captured fields. One live
+`wd24adv` load from
 `/usr/local/lib/modules/6.18.57-wd24vm/kernel/drivers/video/fbdev/wd24adv.ko`
-after a bind of the extracted tcz tree.
+(`s6d_cmap=1`); 640×480-8 ↔ 320×200-8 is `FBIOPUT_VSCREENINFO`, not
+`rmmod` / `insmod mode=`.
 
-**26 PASS / 1 FAIL (PR #14) / 0 SKIP** (27 checks)
+**31 PASS / 0 FAIL / 0 SKIP** (31 checks)
 
 | check | result | measured |
 | --- | --- | --- |
 | host `test_model` | PASS | packed8 + PR1 split + `field_millihz=70086` |
 | host `test_analyze` | PASS | desktop classifier + magenta fixture |
-| `wd24adv.ko` i486 build | PASS | stock 1280-byte frame cap; no compile or modpost errors against 6.18.57-wd24vm |
+| `wd24adv.ko` i486 build | PASS | stock 1280-byte frame cap (`-Werror=frame-larger-than=1280`); no compile or modpost errors against 6.18.57-wd24vm |
 | `trial=0` 640×480 load | PASS | `640x480-8 set: trial=0, mode stays until text or rmmod`; `WD24-LIVE-640-RC=0` |
 | 640×480 Mode load | PASS | mismatches 0 |
 | `FB_ACTIVATE_TEST` | PASS | `activate_test rc=0 errno=0 activate_out=2` |
@@ -105,6 +107,8 @@ after a bind of the extracted tcz tree.
 | reopen `/dev/fb0` after close | PASS | `open3_after_close fd=3 errno=0` |
 | Tiny Core tcz path | PASS | squashfs `wd24adv-6.18.57.tcz` + `wd24adv-tools.tcz`; `WD24-TCZ-KO /usr/local/lib/modules/6.18.57-wd24vm/kernel/drivers/video/fbdev/wd24adv.ko` |
 | desktop stress 640 | PASS | 12 mmap frames, 5 banks, cursor+cmap; `/proc/wd24adv/s6d` `thrash 0 latched 0` |
+| mapped `FBIOPUT_VSCREENINFO` 13h | PASS | `WD24-MODE-PUT-13H-MAPPED rc=-1 errno=16` (`EBUSY`); `WD24-MODE-BUSY-RC=0` |
+| runtime `FBIOPUT_VSCREENINFO` 640→13h | PASS | `WD24-MODE-PUT-13H rc=0 errno=0 xres=320 yres=200`; `line=320 smem=64000 ypan=1`; no `rmmod` |
 | `wd24_fbtest --device /dev/fb0 --cmap --vt /dev/tty0` | PASS | `wd24_fbtest live: 62 passed, 0 failed, 3 skipped` |
 | `s6d_bind=0` | PASS | fbcon did not steal `/dev/fb0` during the mapped scan |
 | PARTIAL fake 2-page | PASS | `frames=16 stale=0` |
@@ -115,35 +119,23 @@ after a bind of the extracted tcz tree.
 | FLIP=1 sprite fixture | PASS | 8 flips, `cr0c` 40/80/00 |
 | FLIP=0 sprite fixture | PASS | 8 draws on the scanned page |
 | sprite (255,0,255) / cyan / torn | PASS | **0 / 0 / 0** on sprite fields (`vga_magenta` is index-5 6-bit DAC, not punch-through). Doom PLAYPAL contributes some exact (255,0,255) pixels in later fields. |
-| rmmod text restore | PASS | `live text: 0` after 640 and after 13h |
-| Freedoom DEMO1 | PASS | `-timedemo demo1` (IWAD lump; `couldn't open demo1.lmp` is the file probe); 220 frames; `WD24-DOOM-OK`; `framestats` min 71 med 85 p95 86 p99 87 max 88 render_ms 1304 copy_ms 7 flip_ms 17470; `flip skip 0 wait 260 latch_to 0`; VAL/sprite `cr0c` 00/40/80 |
-| DEMO1 HUD + motion | PASS | 420 post-wipe gameplay fields, `hud_fail=0` (100%); `hud_combat_ok` seam≥0.70 hud_only≥0.012 after the first strict status bar; wipe 22 fields excluded; motion_max 0.902 moving 190/419 pairs |
-| 640 after Doom | PASS | `WD24-LIVE-640-AFTER-RC=0`; packed-8 split + custom cmap (not PLAYPAL, not 13h letterbox) |
+| rmmod text restore | PASS | `live text: 0` after the single load; `thrash 0` |
+| single live load | PASS | one `s6d_cmap=1` 640×480-8 `insmod` from the tcz path; no `rmmod` until final text restore |
+| Freedoom DEMO1 | PASS | `-timedemo demo1` (IWAD lump; `couldn't open demo1.lmp` is the file probe); 220 frames; `WD24-DOOM-OK`; `framestats` min 70 med 85 p95 86 p99 86 max 86 render_ms 1231 copy_ms 3 flip_ms 17331; `flip skip 0 wait 260 latch_to 0`; VAL/sprite `cr0c` 00/40/80 |
+| DEMO1 HUD + motion | PASS | 418 post-wipe gameplay fields, `hud_fail=0` (100%); `hud_combat_ok` seam≥0.70 hud_only≥0.012 after the first strict status bar; wipe 20 fields excluded; motion_max 0.902 moving 189/417 pairs |
+| runtime `FBIOPUT_VSCREENINFO` 13h→640 | PASS | `WD24-MODE-PUT-640 rc=0 errno=0 xres=640 yres=480`; `line=640 smem=307200 ypan=0`; packed-8 split + custom cmap (not PLAYPAL, not 13h letterbox) |
 | FBIOBLANK PM | PASS | `WD24-PM-POWERDOWN rc=0`; `WD24-PM-UNBLANK rc=0`; then another 640 repaint |
-| reopen after `wd24_fbtest --vt` | FAIL | next `/dev/fb0` open is `-EIO` (`wd24s6b_begin` in `wd24adv_main.c` ~2647), then `-ENODEV`. Flagged for PR #14; not patched here |
+| reopen after `wd24_fbtest --vt` | PASS | `WD24-FBTEST-REOPEN-RC=0`; 0 `-EIO`, 0 `-ENODEV`; packed-8 640×480-8 split + custom cmap, magenta marker at (592,16) (`wd24-live-desktop-after-vt.png`) |
 
-04abc4b (via `6df2870`) compiles under the module's own 1280-byte frame
-cap. Read/write return `-ENODEV`, FLIP/PAGE_AGE refuse 640×480 before
-`copy_from_user`, and reopen stays `errno=0`. PR #16 `c020672` volatile
-`movb` stores keep the 64 KiB bank-edge paint from store-merging, and
-PRESENT while mapped returns `-EBUSY` once the request passes
-`wd24_blit_allow`. This rig did not patch `modules/wd24adv/` or
-`tools/wd24-fbtest/`.
+`db70307` compiles under the module's own 1280-byte frame cap. Runtime
+`FBIOPUT_VSCREENINFO` accepts both 640×480-8 and 320×200-8 (`-EBUSY`
+while mapped). After `wd24_fbtest --vt`, `s6d_reclaim` restores
+banking/DAC so the next `/dev/fb0` open is `errno=0`. PR #16 `c020672`
+volatile `movb` stores keep the 64 KiB bank-edge paint from
+store-merging. This rig did not patch `modules/wd24adv/` or
+`tools/wd24-fbtest/` beyond merging `db70307`.
 
 `wd24_fbtest live: 62 passed, 0 failed, 3 skipped`
-
-`s6d_fb_check_var` (`wd24adv_main.c` ~3671) refuses a runtime
-`FBIOPUT_VSCREENINFO` 320×200 from a 640×480 session (`WD24-MODE-PUT-13H
-rc=-1 errno=22`). Mode switch in this rig is `rmmod` / `insmod` with
-`mode=`; that is the documented load-time geometry, not a silent
-workaround.
-
-After `wd24_fbtest --vt /dev/tty0`, the next `open("/dev/fb0")` returns
-`-EIO` from `wd24s6b_begin` (`wd24adv_main.c` ~2647) and the following
-open is `-ENODEV` (s6b state OFF). Repro: 640×480 `s6d_cmap=1`,
-`wd24_fbtest --device /dev/fb0 --cmap --vt /dev/tty0`, then another
-open. FBIOBLANK before fbtest succeeded. This tree does not patch
-`modules/wd24adv/` for that; it belongs on PR #14.
 
 See-through / glass sprites did not reproduce on this QEMU model in either
 flip mode: no (255,0,255) punch-through and no torn scanlines. Hole pixels
@@ -166,7 +158,9 @@ cannot become `wd24-live-doom.png`.
 status bar ends the wipe, then every later gameplay field must pass
 `hud_combat_ok` (`hud_only ≥ 0.012`) so E1M6 combat PLAYPAL overlap
 cannot fail a crisp HUD, and consecutive playfields must actually
-move.
+move. After a 13h cluster, `pick_milestones.py` copies the first
+packed-8 desktop as `wd24-live-desktop-after-doom.png` and the
+right-marker field as `wd24-live-desktop-after-vt.png`.
 
 ## FLIP=1 vs FLIP=0
 

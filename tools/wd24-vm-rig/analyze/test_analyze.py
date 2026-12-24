@@ -165,6 +165,34 @@ def main() -> int:
         if '"doom": "f00011.ppm"' not in js or '"doom_hud": "ok"' not in js:
             print("FAIL picker chose wipe over HUD")
             fail += 1
+
+        # Lifecycle: first desktop, 13h, after-doom (left marker), after-vt (right).
+        capl = t / "life"
+        capl.mkdir()
+        artl = t / "life-art"
+        artl.mkdir()
+        desk_left = bytearray(desk)
+        desk_right = bytearray(desk)
+        blit(desk_right, PANEL_W, 16, 16, 32, 32, (32, 222, 129))
+        blit(desk_right, PANEL_W, 592, 16, 32, 32, (255, 0, 129))
+        write_ppm(capl / "f00001.ppm", PANEL_W, PANEL_H, bytes(desk_left))
+        write_ppm(capl / "f00002.ppm", PANEL_W, PANEL_H, bytes(hud))
+        write_ppm(capl / "f00003.ppm", PANEL_W, PANEL_H, bytes(desk_left))
+        write_ppm(capl / "f00004.ppm", PANEL_W, PANEL_H, bytes(desk_right))
+        r = run([sys.executable, "pick_milestones.py", str(capl), str(artl)])
+        if r.returncode != 0:
+            print("FAIL lifecycle pick_milestones rc")
+            fail += 1
+        jsl = (artl / "milestones.json").read_text()
+        if '"desktop_after": "f00003.ppm"' not in jsl:
+            print("FAIL picker missed after-doom desktop")
+            fail += 1
+        if '"desktop_after_vt": "f00004.ppm"' not in jsl:
+            print("FAIL picker missed after-vt desktop")
+            fail += 1
+        if not (artl / "wd24-live-desktop-after-vt.png").is_file():
+            print("FAIL missing after-vt png")
+            fail += 1
         # Wipe-only capture must not silently pass.
         capw = t / "wipe"
         capw.mkdir()

@@ -68,6 +68,7 @@ sample=$(json_get "$CAPTURE/classify.json" sample_13h)
 last=$(json_get "$CAPTURE/classify.json" last_text)
 desk=$(json_get "$ART/milestones.json" desktop)
 desk_after=$(json_get "$ART/milestones.json" desktop_after)
+desk_vt=$(json_get "$ART/milestones.json" desktop_after_vt)
 part=$(json_get "$ART/milestones.json" partial)
 spr=$(json_get "$ART/milestones.json" sprite)
 doom=$(json_get "$ART/milestones.json" doom)
@@ -117,6 +118,9 @@ if [ -n "$first" ] && [ -f "$CAPTURE/$first" ]; then
 	fi
 	if [ -n "$desk_after" ] && [ -f "$CAPTURE/$desk_after" ]; then
 		cp -f "$CAPTURE/$desk_after" "$ART/wd24-live-desktop-after-doom.ppm"
+	fi
+	if [ -n "$desk_vt" ] && [ -f "$CAPTURE/$desk_vt" ]; then
+		cp -f "$CAPTURE/$desk_vt" "$ART/wd24-live-desktop-after-vt.ppm"
 	fi
 	cp -f "$ART/wd24-live-summary.ppm" "$ART/wd24-vm-rig-summary.ppm" 2>/dev/null || true
 fi

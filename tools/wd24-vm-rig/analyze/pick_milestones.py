@@ -22,6 +22,13 @@ def is_desktop(raw, w, h):
     return classify(raw, w, h) == "desktop"
 
 
+def has_right_marker(raw, w):
+    """aftervt paints index 15 at (592,16); after-doom keeps it at (16,16)."""
+    r, g, _ = pixel(raw, w, 600, 32)
+    rl, gl, _ = pixel(raw, w, 32, 32)
+    return r > 180 and g < 80 and rl < 100
+
+
 def hud_pixel(raw, w):
     return pixel(raw, w, 40, min(HUD_Y0 + 8, HUD_Y1 - 1))
 
@@ -143,20 +150,29 @@ def main() -> int:
     art = Path(sys.argv[2] if len(sys.argv) > 2 else cap)
     art.mkdir(parents=True, exist_ok=True)
     files = sorted(cap.glob("f*.ppm"))
-    desktop = desktop_last = partial = sprite = doom = None
+    desktop = desktop_last = desktop_vt = partial = sprite = doom = None
     doom_best = -1
     doom_rejected = 0
+    seen_13h = False
+    desktop_vt_last = None
     for p in files:
         w, h, raw = load_ppm(p)
+        kind = classify(raw, w, h)
+        if kind.startswith("13h"):
+            seen_13h = True
         if is_desktop(raw, w, h):
             if desktop is None:
                 desktop = p
-            desktop_last = p
+            if seen_13h:
+                if desktop_last is None:
+                    desktop_last = p
+                desktop_vt_last = p
+                if has_right_marker(raw, w):
+                    desktop_vt = p
         if is_partial(raw, w, h):
             partial = p
         if is_sprite(raw, w, h):
             sprite = p
-        kind = classify(raw, w, h)
         colorful = (
             kind.startswith("13h")
             and not is_partial(raw, w, h)
@@ -170,6 +186,8 @@ def main() -> int:
             if n >= doom_best:
                 doom_best = n
                 doom = p
+    if desktop_vt is None:
+        desktop_vt = desktop_vt_last
     if doom:
         doom_hud = "ok"
     elif doom_rejected:
@@ -180,6 +198,7 @@ def main() -> int:
         "desktop": desktop.name if desktop else None,
         "desktop_stress": desktop.name if desktop else None,
         "desktop_after": desktop_last.name if desktop_last else None,
+        "desktop_after_vt": desktop_vt.name if desktop_vt else None,
         "partial": partial.name if partial else None,
         "sprite": sprite.name if sprite else None,
         "doom": doom.name if doom else None,
@@ -206,6 +225,8 @@ def main() -> int:
         copy_ppm(desktop, art / "wd24-live-desktop-stress.ppm")
     if desktop_last:
         copy_ppm(desktop_last, art / "wd24-live-desktop-after-doom.ppm")
+    if desktop_vt:
+        copy_ppm(desktop_vt, art / "wd24-live-desktop-after-vt.ppm")
     if partial:
         copy_ppm(partial, art / "wd24-live-partial-3page.ppm")
     if sprite:
