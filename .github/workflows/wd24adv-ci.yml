@@ -1,0 +1,106 @@
+name: wd24adv-ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  wd24adv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc-14 gcc-14-multilib flex bison bc busybox \
+            libssl-dev libelf-dev squashfs-tools dash python3 libc6-dev-i386
+          echo 'int f(void){return 0;}' > /tmp/t.c
+          gcc-14 -Werror=frame-larger-than=1280 -c /tmp/t.c -o /tmp/t.o
+          gcc-14 -m32 -march=i486 -c /tmp/t.c -o /tmp/t32.o
+
+      - name: Host unit tests (make test)
+        id: unit
+        env:
+          CC: gcc-14
+        run: |
+          make -C tests/unit
+          make wd24adv-test
+          echo "result=pass" >> "$GITHUB_OUTPUT"
+
+      - name: test_tree_scan
+        id: scan
+        run: |
+          dash modules/wd24adv/tests/test_tree_scan.sh
+          echo "result=pass" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned Linux 6.18.57 tarball
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/linux-tarball
+          key: linux-6.18.57-5bd9acdc82ec5efc
+
+      - name: i486 out-of-tree module compile
+        id: module
+        env:
+          DL_DIR: ${{ runner.temp }}/linux-tarball
+          KBUILD_DIR: ${{ runner.temp }}/wd24-kbuild
+          LINUX_SRC: ${{ runner.temp }}/linux-6.18.57
+          CC: gcc-14
+          ARCH: x86
+        run: |
+          mkdir -p "$DL_DIR"
+          sh packaging/tcz/prepare-i486-kbuild.sh compile
+          sz=$(stat -c %s modules/wd24adv/wd24adv.ko)
+          echo "result=pass" >> "$GITHUB_OUTPUT"
+          echo "ko_bytes=$sz" >> "$GITHUB_OUTPUT"
+
+      - name: Build and verify Tiny Core .tcz
+        id: tcz
+        run: |
+          make -C packaging/tcz test
+          echo "result=pass" >> "$GITHUB_OUTPUT"
+          ls -l packaging/tcz/out/
+
+      - name: Upload .tcz artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wd24adv-tcz
+          path: packaging/tcz/out/
+          if-no-files-found: warn
+
+      - name: Job summary
+        if: always()
+        env:
+          UNIT: ${{ steps.unit.outputs.result }}
+          SCAN: ${{ steps.scan.outputs.result }}
+          MODULE: ${{ steps.module.outputs.result }}
+          KO_BYTES: ${{ steps.module.outputs.ko_bytes }}
+          TCZ: ${{ steps.tcz.outputs.result }}
+        run: |
+          cell() { if [ "$1" = pass ]; then echo pass; else echo FAIL; fi; }
+          {
+            echo "## wd24adv CI"
+            echo
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Host unit tests (\`make wd24adv-test\` + \`tests/unit\`) | $(cell "$UNIT") |"
+            echo "| \`test_tree_scan\` | $(cell "$SCAN") |"
+            echo "| i486 module compile (ARCH=x86) | $(cell "$MODULE") |"
+            echo "| \`wd24adv.ko\` size | ${KO_BYTES:-n/a} bytes |"
+            echo "| .tcz build + \`verify-tcz.sh\` | $(cell "$TCZ") |"
+            if [ -d packaging/tcz/out ]; then
+              echo
+              echo "| Artifact | Bytes |"
+              echo "|---|---|"
+              for t in packaging/tcz/out/*; do
+                [ -f "$t" ] || continue
+                printf '| `%s` | %s |\n' "$(basename "$t")" "$(stat -c %s "$t")"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
