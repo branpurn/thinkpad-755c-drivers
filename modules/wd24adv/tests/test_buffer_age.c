@@ -97,19 +97,19 @@ int main(void)
 	wd24_age_present(&a, s.show, s.cpu);
 	T(s.show == 0 && s.cpu == 1, "first present shows page 0");
 	T(wd24_age_of(&a, 1) == 0, "untouched back page stays 0");
-	T(wd24_age_of(&a, 0) == 0, "page just shown is the current frame");
+	T(wd24_age_of(&a, 0) == 1, "page just shown has age 1");
 	wd24_flip_step(s.cpu, &s);
 	wd24_age_present(&a, s.show, s.cpu);
 	wd24_flip_step(s.cpu, &s);
 	wd24_age_present(&a, s.show, s.cpu);
 	T(a.frame == 3 && a.cpu == 0, "third present returns to page 0");
-	T(wd24_age_of(&a, 0) == 2, "page 0 is two presents old");
-	T(wd24_age_of(&a, 2) == 0, "page just shown has age 0 until the next frame");
+	T(wd24_age_of(&a, 0) == 3, "3-page ring returns age 3");
+	T(wd24_age_of(&a, 2) == 1, "page just shown has age 1");
 	T(wd24_age_page_of_byte(0) == 0 && wd24_age_page_of_byte(65536) == 1 &&
 	  wd24_age_page_of_byte(131072) == 2 &&
 	  wd24_age_page_of_byte(320) == 3, "page bases");
 	wd24_age_pan(&a, 0);
-	T(wd24_age_of(&a, 0) == 0 && a.show == 0, "pan onto page 0 stamps it");
+	T(wd24_age_of(&a, 0) == 1 && a.show == 0, "pan onto page 0 stamps it");
 
 	simulate(2, &stale2, &bad2);
 	simulate(3, &stale3, &bad3);

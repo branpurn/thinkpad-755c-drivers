@@ -61,6 +61,15 @@ struct wd24_dac_io {
 	void *p;
 };
 
+/* bind=0 is the Xfbdev load. A cleared s6d_cmap there still publishes
+ * the colormap, because Xfbdev ignores a failed FBIOPUTCMAP.
+ */
+static inline int wd24_cmap_desktop_default(int cmap, int s6d, int dryrun,
+					    int live, int bind, int fbcon)
+{
+	return !cmap && s6d && !dryrun && live && !bind && fbcon;
+}
+
 /* Opt-in is refused unless every live condition holds. cmap==0 is not a refuse. */
 static inline int wd24_cmap_param_refuse(int cmap, int s6d, int dryrun,
 					 int live, int bind, int fbcon,
@@ -140,9 +149,9 @@ static inline int wd24_load_params_refuse(const struct wd24_load_params *p,
 			*why = "s6d_cmap=1 refused: needs s6d=1 s6d_fbcon=1 s6d_bind=0 dryrun=0 live=1 mode=640x480-8 or present_mode=13h mode=320x200-8, and no other stage";
 		return -22;
 	}
-	if (p->live && (p->trial < 5u || p->trial > 600u)) {
+	if (p->live && p->trial != 0u && (p->trial < 5u || p->trial > 600u)) {
 		if (why)
-			*why = "live: trial refused (5..600 s)";
+			*why = "live: trial refused (0 or 5..600 s)";
 		return -22;
 	}
 	if (out_13h)
@@ -283,6 +292,34 @@ static inline void wd24_dac_expand_image(const u8 image[768],
 		g[i] = (u16)(image[i * 3 + 1] & 0x3f) << 10;
 		b[i] = (u16)(image[i * 3 + 2] & 0x3f) << 10;
 	}
+}
+
+/* Inverse of the publish expand: the 6-bit DAC byte is channel >> 10.
+ * Compare in place. A second 768-byte stack image pushes s6d_cmap_publish
+ * over the 1280-byte frame limit.
+ */
+static inline unsigned int wd24_dac_diff_cache(const u8 live[768],
+					       const u16 *r, const u16 *g,
+					       const u16 *b)
+{
+	unsigned int i, n = 0;
+
+	for (i = 0; i < 256; i++) {
+		n += ((live[i * 3] ^ (u8)((r[i] >> 10) & 0x3f)) & 0x3f) != 0;
+		n += ((live[i * 3 + 1] ^ (u8)((g[i] >> 10) & 0x3f)) & 0x3f) != 0;
+		n += ((live[i * 3 + 2] ^ (u8)((b[i] >> 10) & 0x3f)) & 0x3f) != 0;
+	}
+	return n;
+}
+
+/* Close leaves published set. A later open then matches the cache, because
+ * FBIOPUTCMAP may have changed colour RAM. The load snapshot stays the
+ * restore image and is not the compare target on that later open.
+ */
+static inline int wd24_cmap_publish_reopen(unsigned int published,
+					   unsigned int len, int have_rgb)
+{
+	return published && len == 256 && have_rgb;
 }
 
 static inline void wd24_dac_mask_ff(const struct wd24_dac_io *io)

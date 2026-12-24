@@ -32,6 +32,8 @@ test: test_core xcheck test_vga test_engine test_s1 test_s2 test_s3 test_s4 test
 	dash ./test_cmap_phase1_run.sh
 	./test_cmap_check
 	./test_cmap_abi
+	$(CC) $(CFLAGS) -I. -o /tmp/wd24-test-cmap-reopen test_cmap_reopen.c vgamodel.c $(CORE)
+	/tmp/wd24-test-cmap-reopen
 	python3 ./test_cmap_audit.py
 	dash ./test_cmap_p23_run.sh
 	dash ./test_tty_order.sh
@@ -98,6 +100,12 @@ test: test_core xcheck test_vga test_engine test_s1 test_s2 test_s3 test_s4 test
 	/tmp/wd24-test-present-thrash
 	$(CC) $(CFLAGS) -o /tmp/wd24-test-fb-api test_fb_api_61857.c
 	/tmp/wd24-test-fb-api
+	$(CC) $(CFLAGS) -o /tmp/wd24-test-p0-desktop test_p0_desktop.c
+	/tmp/wd24-test-p0-desktop
+	dash ./test_p0_pm.sh
+	dash ./test_live_bugs.sh
+	$(CC) $(CFLAGS) -I.. -o /tmp/wd24-test-fb-live-gaps test_fb_live_gaps.c
+	/tmp/wd24-test-fb-live-gaps
 
 test_core: test_core.c $(CORE) ../wd24adv_core.h
 	$(CC) $(CFLAGS) -o $@ test_core.c $(CORE)
